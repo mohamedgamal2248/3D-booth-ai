@@ -32,7 +32,7 @@ export function CostSummary({ spec, budget }: { spec: BoothSpec; budget: number 
           <div key={k} className="bar-row">
             <span className="bar-label">{CATEGORY_LABELS[k as keyof typeof CATEGORY_LABELS]}</span>
             <span className="bar">
-              <span style={{ width: `${(v / max) * 100}%`, background: spec.palette.primary }} />
+              <span style={{ width: `${(v / max) * 100}%` }} />
             </span>
             <span className="bar-val">{formatMoney(v, c.currency)}</span>
           </div>

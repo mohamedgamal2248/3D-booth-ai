@@ -167,7 +167,7 @@ export type GenerationSource = "ai" | "rules";
 export interface GenerationResult {
   spec: BoothSpec;
   source: GenerationSource;
-  provider?: "claude" | "meta";
+  provider?: "claude" | "meta" | "custom";
   model?: string;
   warnings: string[];
   research: { title: string; url: string }[];

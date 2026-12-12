@@ -1,4 +1,5 @@
-import { generateBooth } from "@/lib/ai";
+import { generateBooth, serverKeys } from "@/lib/ai";
+import { ProviderRequestSchema } from "@/lib/ai/requestSchema";
 import type { ProviderOptions } from "@/lib/ai/types";
 import { BoothInputSchema } from "@/lib/schema";
 import { z } from "zod";
@@ -8,14 +9,7 @@ export const maxDuration = 300;
 
 const RequestSchema = z.object({
   input: BoothInputSchema,
-  provider: z
-    .object({
-      provider: z.enum(["auto", "claude", "meta", "rules"]).default("auto"),
-      apiKey: z.string().max(400).optional(),
-      model: z.string().max(100).optional(),
-      baseUrl: z.string().url().max(300).optional().or(z.literal("")),
-    })
-    .default({ provider: "auto" }),
+  provider: ProviderRequestSchema,
 });
 
 /** يرجع NDJSON: سطور status أثناء التوليد ثم سطر result أو error */
@@ -31,13 +25,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "بيانات غير صالحة", issues: parsed.error.issues.slice(0, 10) }, { status: 400 });
   }
   const { input } = parsed.data;
-  const p = parsed.data.provider;
-  const opts: ProviderOptions = {
-    provider: p.provider,
-    apiKey: p.apiKey?.trim() || undefined,
-    model: p.model?.trim() || undefined,
-    baseUrl: p.baseUrl?.trim() || undefined,
-  };
+  const opts: ProviderOptions = parsed.data.provider;
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -61,8 +49,5 @@ export async function POST(req: Request) {
 }
 
 export async function GET() {
-  return Response.json({
-    claude: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
-    meta: Boolean(process.env.META_API_KEY),
-  });
+  return Response.json(serverKeys());
 }

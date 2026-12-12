@@ -2,7 +2,9 @@ import type { BoothSpec } from "../schema";
 
 export type StatusFn = (message: string) => void;
 
-export type ProviderId = "auto" | "claude" | "meta" | "rules";
+/** مزوّدين الذكاء الاصطناعي */
+export type AiProvider = "claude" | "meta" | "custom";
+export type ProviderId = "auto" | "rules" | AiProvider;
 
 export interface ProviderResult {
   spec: BoothSpec;

@@ -1,33 +1,39 @@
 import { generateRulesSpec, sanitizeSpec } from "../generator";
 import type { BoothInput, GenerationResult } from "../schema";
-import { generateWithClaude } from "./claude";
-import { generateWithMeta } from "./meta";
-import type { ProviderOptions, StatusFn } from "./types";
+import { chatWithClaude, generateWithClaude, listClaudeModels } from "./claude";
+import { chatWithCompat, generateWithCompat, listCompatModels } from "./compat";
+import { localChat } from "./localChat";
+import type { BriefPatch } from "./chatPrompt";
+import type { ChatTurn } from "./chatTypes";
+import type { AiProvider, ProviderOptions, StatusFn } from "./types";
 
-function hasClaudeCreds(opts: ProviderOptions) {
-  return Boolean((opts.provider === "claude" && opts.apiKey) || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
-}
-function hasMetaCreds(opts: ProviderOptions) {
-  return Boolean((opts.provider === "meta" && opts.apiKey) || process.env.META_API_KEY);
+export function serverKeys() {
+  return {
+    claude: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+    meta: Boolean(process.env.META_API_KEY),
+    custom: Boolean(process.env.CUSTOM_API_KEY && process.env.CUSTOM_BASE_URL),
+  };
 }
 
-/** يختار المزوّد، يولّد التصميم، ثم يتحقق من المقاسات ويعيد حساب التكلفة */
+/** يحدد المزوّد الفعلي: auto → أول مزوّد عنده مفتاح، وإلا المحرك المحلي */
+export function resolveProvider(opts: ProviderOptions): AiProvider | "rules" {
+  if (opts.provider !== "auto") return opts.provider;
+  const k = serverKeys();
+  return k.claude ? "claude" : k.meta ? "meta" : k.custom ? "custom" : "rules";
+}
+
+/** يولّد التصميم، ثم يتحقق من المقاسات ويعيد حساب التكلفة */
 export async function generateBooth(input: BoothInput, opts: ProviderOptions, onStatus: StatusFn): Promise<GenerationResult> {
   onStatus("بناء التصميم المبدئي بالمقاسات…");
   const baseline = generateRulesSpec(input);
-
-  let provider = opts.provider;
-  if (provider === "auto") provider = hasClaudeCreds(opts) ? "claude" : hasMetaCreds(opts) ? "meta" : "rules";
-
-  if (provider === "rules") {
-    return { spec: baseline, source: "rules", warnings: [], research: [] };
-  }
+  const provider = resolveProvider(opts);
+  if (provider === "rules") return { spec: baseline, source: "rules", warnings: [], research: [] };
 
   try {
     const res =
       provider === "claude"
         ? await generateWithClaude(input, baseline, { apiKey: opts.apiKey, model: opts.model, onStatus })
-        : await generateWithMeta(input, baseline, { apiKey: opts.apiKey, model: opts.model, baseUrl: opts.baseUrl, onStatus });
+        : await generateWithCompat(input, baseline, { provider, apiKey: opts.apiKey, model: opts.model, baseUrl: opts.baseUrl, onStatus });
     onStatus("التحقق من الالتزام بالمقاسات والقيود…");
     const { spec, warnings } = sanitizeSpec(res.spec, input);
     if (spec.elements.length < 3) throw new Error("التصميم الناتج ناقص");
@@ -37,4 +43,18 @@ export async function generateBooth(input: BoothInput, opts: ProviderOptions, on
     onStatus(`تعذّر استخدام الـ AI (${msg}) — استخدام محرك التصميم المحلي`);
     return { spec: baseline, source: "rules", warnings: [`تعذّر التوليد بالـ AI: ${msg}`], research: [] };
   }
+}
+
+export async function chat(turns: ChatTurn[], brief: BoothInput, opts: ProviderOptions): Promise<{ reply: string; patch: BriefPatch; model: string }> {
+  const provider = resolveProvider(opts);
+  if (provider === "rules") return localChat(turns, brief);
+  if (provider === "claude") return chatWithClaude(turns, brief, { apiKey: opts.apiKey, model: opts.model });
+  return chatWithCompat(turns, brief, { provider, apiKey: opts.apiKey, model: opts.model, baseUrl: opts.baseUrl });
+}
+
+export async function listModels(opts: ProviderOptions): Promise<string[]> {
+  const provider = resolveProvider(opts);
+  if (provider === "rules") return [];
+  if (provider === "claude") return listClaudeModels(opts.apiKey);
+  return listCompatModels({ provider, apiKey: opts.apiKey, baseUrl: opts.baseUrl });
 }
