@@ -2,13 +2,13 @@ import { CATEGORY_LABELS } from "../cost";
 import type { BoothInput, BoothSpec, GenerationResult } from "../schema";
 import type { PanelPiece } from "./drawings";
 
-const esc = (s: string) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 export function formatMoney(n: number, currency: string) {
   try {
     return new Intl.NumberFormat("ar-EG", { style: "currency", currency, maximumFractionDigits: 0 }).format(n);
   } catch {
-    return `${Math.round(n).toLocaleString("ar-EG")} ${currency}`;
+    return `${Math.round(n).toLocaleString("ar-EG")} ${String(currency).replace(/[^A-Za-z\u0600-\u06FF.]/g, "").slice(0, 6)}`;
   }
 }
 

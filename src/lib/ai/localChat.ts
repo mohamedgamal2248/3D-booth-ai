@@ -106,6 +106,14 @@ export function localChat(turns: ChatTurn[], brief: BoothInput): { reply: string
     patch.style = st[1];
     understood.push(`الأسلوب ${st[1]}`);
   }
+  // مستوى التكلفة
+  if (/اقتصاد|توفير|أقل تكلفة|ارخص|أرخص|budget|economy/i.test(text)) {
+    patch.tier = "economy";
+    understood.push("مستوى اقتصادي");
+  } else if (/بريميوم|premium|أعلى مستوى|فخم جدا|فاخر جدا|vip/i.test(text)) {
+    patch.tier = "premium";
+    understood.push("مستوى فاخر");
+  }
 
   const feats = FEATURE_WORDS.filter(([re]) => re.test(text)).map(([, f]) => f);
   if (feats.length) {

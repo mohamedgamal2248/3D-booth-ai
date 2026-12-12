@@ -1,5 +1,15 @@
 /** أيقونات خطية بسيطة (24×24، stroke) */
 const PATHS: Record<string, string> = {
+  walk: "M13 4a2 2 0 1 0 0-.01M10 21l2-6 2 2v4M8 12l2-4h4l2 4 3 1M9 15l1-5",
+  video: "M3 6h12v12H3zM15 10l6-3v10l-6-3",
+  ar: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 7l5 3v5l-5 3-5-3v-5zM7 10l5 3 5-3M12 13v5",
+  chart: "M4 20V10M10 20V4M16 20v-8M22 20H2",
+  comment: "M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.5A8 8 0 1 1 21 12z",
+  template: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
+  compare: "M3 4h7v16H3zM14 4h7v16h-7zM6.5 8v8M17.5 11v5",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
+  elevation: "M3 21h18M5 21V9h6v12M13 21V4h6v17M7 13h2M15 8h2M15 12h2",
+  presentation: "M3 4h18v12H3zM12 16v4M8 20h8M7 12l3-3 2 2 4-4",
   ruler: "M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
   person: "M12 7a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM7 22v-7l-2-1 2-5h10l2 5-2 1v7",
   rotate: "M21 12a9 9 0 1 1-3-6.7M21 3v6h-6",

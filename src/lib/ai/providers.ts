@@ -32,8 +32,8 @@ export const PROVIDERS: ProviderPreset[] = [
     baseUrl: "https://api.meta.ai/v1",
     baseUrlEditable: false,
     keyPlaceholder: "LLM_…",
-    defaultModel: "muse-spark-1.3",
-    suggestedModels: ["muse-spark-1.3", "muse-spark-1.1", "muse-wonder-1.0", "muse-ember-1.0"],
+    defaultModel: "muse-ember-1.1",
+    suggestedModels: ["muse-ember-1.1", "muse-spark-1.3", "muse-spark-1.2", "muse-wonder-1.0", "muse-ember-1.0"],
     docsUrl: "https://dev.meta.ai/docs/overview",
   },
   {

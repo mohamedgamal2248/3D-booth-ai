@@ -20,6 +20,8 @@ export const FEATURES = [
   "spotlights",
 ] as const;
 export const STYLES = ["modern", "minimal", "luxury", "tech", "natural", "industrial"] as const;
+export const TIERS = ["economy", "balanced", "premium"] as const;
+export type Tier = (typeof TIERS)[number];
 
 export const BoothInputSchema = z.object({
   companyName: z.string().min(1).max(80),
@@ -35,6 +37,7 @@ export const BoothInputSchema = z.object({
   height: z.number().min(2.2).max(8), // أقصى ارتفاع مسموح
   boothType: z.enum(BOOTH_TYPES),
   style: z.enum(STYLES),
+  tier: z.enum(TIERS).default("balanced"), // مستوى التشطيب والميزانية
   features: z.array(z.enum(FEATURES)).default([]),
   screensCount: z.number().int().min(0).max(8).default(1),
   visitorsCapacity: z.number().int().min(0).max(200).default(10),

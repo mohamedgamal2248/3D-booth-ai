@@ -1,3 +1,4 @@
+import { guard, readJson } from "@/lib/guard";
 import { generateBooth, serverKeys } from "@/lib/ai";
 import { ProviderRequestSchema } from "@/lib/ai/requestSchema";
 import type { ProviderOptions } from "@/lib/ai/types";
@@ -14,9 +15,11 @@ const RequestSchema = z.object({
 
 /** يرجع NDJSON: سطور status أثناء التوليد ثم سطر result أو error */
 export async function POST(req: Request) {
+  const blocked = guard(req, { name: "generate", perMinute: 12, maxBytes: 300000 });
+  if (blocked) return blocked;
   let body: unknown;
   try {
-    body = await req.json();
+    body = await readJson(req, 300000);
   } catch {
     return Response.json({ error: "طلب غير صالح" }, { status: 400 });
   }

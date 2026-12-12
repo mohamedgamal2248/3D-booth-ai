@@ -2,6 +2,7 @@ import { BoothSpecSchema, type BoothInput, type BoothSpec } from "../schema";
 import { SYSTEM_PROMPT, boothSpecJsonSchema, buildUserPrompt } from "./prompt";
 import { BriefPatchSchema, CHAT_SYSTEM, briefContext, type BriefPatch } from "./chatPrompt";
 import { presetFor } from "./providers";
+import { assertPublicUrl } from "../netguard";
 import type { ChatTurn } from "./chatTypes";
 import type { ProviderResult, StatusFn } from "./types";
 
@@ -25,16 +26,27 @@ interface ResolvedCompat {
   label: string;
 }
 
-export function resolveCompat(o: CompatOptions): ResolvedCompat {
+export function resolveCompat(o: CompatOptions): ResolvedCompat & { clientBase: boolean } {
   const env = o.provider === "meta" ? { key: process.env.META_API_KEY, base: process.env.META_BASE_URL, model: process.env.META_MODEL } : { key: process.env.CUSTOM_API_KEY, base: process.env.CUSTOM_BASE_URL, model: process.env.CUSTOM_MODEL };
   const preset = presetFor(o.provider);
-  const apiKey = o.apiKey || env.key || "";
-  const baseUrl = (o.provider === "meta" ? env.base || preset.baseUrl : o.baseUrl || env.base || "").replace(/\/+$/, "");
+  const strip = (u?: string) => (u || "").replace(/\/+$/, "");
+  // Meta: الرابط ثابت من السيرفر. المخصص: رابط المستخدم أو رابط السيرفر
+  const clientBase = o.provider === "custom" && !!o.baseUrl && strip(o.baseUrl) !== strip(env.base);
+  const baseUrl = o.provider === "meta" ? strip(env.base || preset.baseUrl) : strip(o.baseUrl || env.base);
+  // مفتاح السيرفر ما يتبعتش أبداً لرابط حدده المستخدم
+  const apiKey = o.apiKey || (clientBase ? "" : env.key) || "";
   const model = o.model || env.model || preset.defaultModel;
   if (!apiKey) throw new Error(`مفتاح ${preset.name} غير موجود — ضيفه من الإعدادات`);
   if (!/^https:\/\//.test(baseUrl)) throw new Error("الـ Base URL لازم يبدأ بـ https://");
   if (!model) throw new Error("اختار موديل من الإعدادات");
-  return { apiKey, baseUrl, model, label: o.provider === "meta" ? "Meta" : "المزوّد" };
+  return { apiKey, baseUrl, model, label: o.provider === "meta" ? "Meta" : "المزوّد", clientBase };
+}
+
+/** يتأكد إن رابط المستخدم مش عنوان داخلي قبل أي طلب */
+async function resolveSafe(o: CompatOptions) {
+  const r = resolveCompat(o);
+  if (r.clientBase) await assertPublicUrl(new URL(r.baseUrl), { httpsOnly: true });
+  return r;
 }
 
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
@@ -43,21 +55,37 @@ interface Msg {
   content: string | Part[];
 }
 
-async function complete(r: ResolvedCompat, messages: Msg[], json: boolean, maxTokens: number) {
+async function complete(r: ResolvedCompat, messages: Msg[], json: boolean, maxTokens: number, effort?: "low" | "medium" | "high") {
   let useJson = json;
-  for (let i = 0; i < 2; i++) {
+  let useEffort = !!effort;
+  let retries = 0;
+  for (let i = 0; i < 6; i++) {
     const body: Record<string, unknown> = { model: r.model, messages, max_completion_tokens: maxTokens };
     if (useJson) body.response_format = { type: "json_object" };
+    // موديلات التفكير: نحدد مستوى التفكير عشان ما يستهلكش كل الحد قبل الرد
+    if (useEffort) body.reasoning_effort = effort;
     const res = await fetch(`${r.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${r.apiKey}` },
       body: JSON.stringify(body),
+      redirect: "error",
       signal: AbortSignal.timeout(280_000),
     });
     const text = await res.text();
     if (!res.ok) {
+      if (useEffort && res.status === 400 && /reasoning/i.test(text)) {
+        useEffort = false;
+        continue;
+      }
       if (useJson && res.status === 400 && /response_format|json/i.test(text)) {
         useJson = false;
+        continue;
+      }
+      // ضغط مؤقت على السيرفر: نستنى ونعيد (بحد أقصى 3 مرات)
+      if ([429, 500, 502, 503, 504].includes(res.status) && retries < 3) {
+        retries++;
+        const ra = Number(res.headers.get("retry-after"));
+        await new Promise((ok) => setTimeout(ok, Math.min(20, Number.isFinite(ra) && ra > 0 ? ra : 3 * retries) * 1000));
         continue;
       }
       throw new Error(`${r.label} API ${res.status}: ${text.slice(0, 300)}`);
@@ -69,8 +97,11 @@ async function complete(r: ResolvedCompat, messages: Msg[], json: boolean, maxTo
       throw new Error(`رد غير مفهوم من ${r.label} API`);
     }
     const choice = data.choices?.[0];
-    if (choice?.finish_reason === "length") throw new Error("الرد اتقطع (الحد الأقصى للتوكنز)");
-    return { content: choice?.message?.content ?? "", model: data.model || r.model };
+    const content = choice?.message?.content ?? "";
+    if (choice?.finish_reason === "length")
+      // موديلات التفكير (reasoning) ممكن تخلّص الحد في التفكير قبل ما تكتب الرد
+      throw new Error(content.trim() ? "الرد اتقطع (الحد الأقصى للتوكنز)" : `${r.label}: الموديل استهلك حد الـ tokens في التفكير قبل الرد، جرّب تاني`);
+    return { content, model: data.model || r.model };
   }
   throw new Error("فشل الطلب");
 }
@@ -85,7 +116,7 @@ export function extractJson(content: string): unknown {
 }
 
 export async function generateWithCompat(input: BoothInput, baseline: BoothSpec, opts: CompatOptions & { onStatus: StatusFn }): Promise<ProviderResult> {
-  const r = resolveCompat(opts);
+  const r = await resolveSafe(opts);
   const messages: Msg[] = [
     {
       role: "system",
@@ -95,7 +126,7 @@ export async function generateWithCompat(input: BoothInput, baseline: BoothSpec,
   ];
   for (let attempt = 0; attempt < 3; attempt++) {
     opts.onStatus(attempt === 0 ? `${r.model} بيصمم البوث…` : `${r.model}: تصحيح صيغة التصميم (محاولة ${attempt + 1})…`);
-    const { content, model } = await complete(r, messages, true, 32000);
+    const { content, model } = await complete(r, messages, true, 32000, "low");
     let json: unknown;
     try {
       json = extractJson(content);
@@ -120,7 +151,7 @@ export async function generateWithCompat(input: BoothInput, baseline: BoothSpec,
 }
 
 export async function chatWithCompat(turns: ChatTurn[], brief: BoothInput, opts: CompatOptions): Promise<{ reply: string; patch: BriefPatch; model: string }> {
-  const r = resolveCompat(opts);
+  const r = await resolveSafe(opts);
   const messages: Msg[] = [
     {
       role: "system",
@@ -134,7 +165,7 @@ export async function chatWithCompat(turns: ChatTurn[], brief: BoothInput, opts:
         : { role: t.role, content: t.text },
     ),
   ];
-  const { content, model } = await complete(r, messages, true, 4000);
+  const { content, model } = await complete(r, messages, true, 12000, "low");
   try {
     const j = extractJson(content) as { reply?: string; brief_patch?: unknown };
     const p = BriefPatchSchema.safeParse(j.brief_patch ?? {});
@@ -145,11 +176,13 @@ export async function chatWithCompat(turns: ChatTurn[], brief: BoothInput, opts:
 }
 
 export async function listCompatModels(opts: CompatOptions): Promise<string[]> {
-  const r = resolveCompat({ ...opts, model: opts.model || "x" });
-  const res = await fetch(`${r.baseUrl}/models`, { headers: { Authorization: `Bearer ${r.apiKey}` }, signal: AbortSignal.timeout(20_000) });
+  const r = await resolveSafe({ ...opts, model: opts.model || "x" });
+  const res = await fetch(`${r.baseUrl}/models`, { headers: { Authorization: `Bearer ${r.apiKey}` }, redirect: "error", signal: AbortSignal.timeout(20_000) });
   const text = await res.text();
   if (!res.ok) throw new Error(`${r.label} API ${res.status}: ${text.slice(0, 200)}`);
   const data = JSON.parse(text) as { data?: { id: string }[]; models?: { id?: string; name?: string }[] };
   const ids = (data.data ?? data.models ?? []).map((m) => (m as { id?: string; name?: string }).id || (m as { name?: string }).name || "").filter(Boolean);
-  return [...new Set(ids)].sort();
+  // نخفي الموديلات اللي مش بتاعة شات (صور، صوت، تقسيم صور، embeddings)
+  const chatOnly = ids.filter((id) => !/(^sam-|image|voice|transcribe|tts|whisper|embed|moderation|dall-e|rerank)/i.test(id));
+  return [...new Set(chatOnly.length ? chatOnly : ids)].sort();
 }

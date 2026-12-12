@@ -2,6 +2,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as THREE from "three";
+import { clampCenter } from "@/lib/extents";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { BoothSpec } from "@/lib/schema";
@@ -14,6 +15,8 @@ export type ViewName = "iso" | "iso2" | "front" | "top" | "left" | "right";
 export interface BoothViewerHandle {
   getBooth(): THREE.Group | null;
   snapshot(view?: ViewName, width?: number, height?: number): string;
+  /** فيديو جولة حوالين البوث وجواه (WebM) */
+  recordTour(onProgress?: (p: number) => void, seconds?: number): Promise<Blob>;
 }
 
 interface Props {
@@ -21,6 +24,8 @@ interface Props {
   brand: BrandAssets;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** نهاية سحب عنصر بالماوس */
+  onMove?: (id: string, x: number, z: number) => void;
   busy?: boolean;
   busyText?: string;
 }
@@ -96,7 +101,7 @@ const VIEWS: [ViewName, string][] = [
   ["right", "يمين"],
 ];
 
-export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothViewer({ spec, brand, selectedId, onSelect, busy, busyText }, ref) {
+export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothViewer({ spec, brand, selectedId, onSelect, onMove, busy, busyText }, ref) {
   const mountRef = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -115,6 +120,15 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
   specRef.current = spec;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
+  const walkRef = useRef(false);
+  const recordingRef = useRef(false);
+  const walkStep = useRef<((f: number, s: number, dt: number) => void) | null>(null);
+  const walkPad = useRef({ f: 0, s: 0 });
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const [walk, setWalk] = useState(false);
   const [showDims, setShowDims] = useState(true);
   const [showHuman, setShowHuman] = useState(true);
   const [autoRotate, setAutoRotate] = useState(false);
@@ -197,35 +211,148 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
 
     ctx.current = { renderer, scene, camera, controls, booth: null, helpers, human, selection, hall, grid };
 
-    // اختيار عنصر بالضغط (من غير سحب)
+    // اختيار عنصر بالضغط، وسحب العنصر المحدد على الأرضية، والتلفت في وضع الجولة
     const ray = new THREE.Raycaster();
-    let down: { x: number; y: number } | null = null;
-    const onDown = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY });
-    const onUp = (e: PointerEvent) => {
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
-      const c = ctx.current;
-      if (!c?.booth) return;
+    const ndc = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
-      const p = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-      ray.setFromCamera(p, camera);
-      const hits = ray.intersectObject(c.booth, true);
-      let id: string | null = null;
-      for (const h of hits) {
+      return new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    };
+    const pick = (e: PointerEvent): THREE.Object3D | null => {
+      const c = ctx.current;
+      if (!c?.booth) return null;
+      ray.setFromCamera(ndc(e), camera);
+      for (const h of ray.intersectObject(c.booth, true)) {
         let o: THREE.Object3D | null = h.object;
         while (o && !o.userData.elementId) o = o.parent;
-        if (o && o.userData.type !== "platform") {
-          id = o.userData.elementId;
-          break;
-        }
+        if (o && o.userData.type !== "platform") return o;
       }
-      onSelectRef.current(id);
+      return null;
+    };
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPlane = (e: PointerEvent) => {
+      ray.setFromCamera(ndc(e), camera);
+      return ray.ray.intersectPlane(plane, new THREE.Vector3());
+    };
+    let down: { x: number; y: number; obj: THREE.Object3D | null; offset: THREE.Vector3 | null; start: THREE.Vector3 } | null = null;
+    let dragging = false;
+    let look: { x: number; y: number; yaw: number; pitch: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (recordingRef.current) return; // تجاهل أي تحكم أثناء تسجيل الفيديو
+      if (walkRef.current) {
+        const dir = camera.getWorldDirection(new THREE.Vector3());
+        look = { x: e.clientX, y: e.clientY, yaw: Math.atan2(dir.x, dir.z), pitch: Math.asin(dir.y) };
+        renderer.domElement.setPointerCapture(e.pointerId);
+        return;
+      }
+      const obj = pick(e);
+      const p = obj ? hitPlane(e) : null;
+      down = { x: e.clientX, y: e.clientY, obj, offset: obj && p ? obj.position.clone().sub(p) : null, start: obj ? obj.position.clone() : new THREE.Vector3() };
+      // السحب بيبدأ بس لو العنصر متحدد بالفعل (عشان الدوران يفضل سهل)
+      if (obj && obj.userData.elementId === selectedRef.current && onMoveRef.current) {
+        controls.enabled = false;
+        renderer.domElement.setPointerCapture(e.pointerId);
+      }
+    };
+    const onMovePtr = (e: PointerEvent) => {
+      if (look) {
+        const yaw = look.yaw - (e.clientX - look.x) * 0.004;
+        const pitch = Math.max(-0.9, Math.min(0.9, look.pitch - (e.clientY - look.y) * 0.004));
+        const t = camera.position.clone().add(new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)));
+        camera.lookAt(t);
+        controls.target.copy(t);
+        return;
+      }
+      if (!down?.obj || controls.enabled || !down.offset) return;
+      if (!dragging && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) return;
+      dragging = true;
+      const p = hitPlane(e);
+      if (!p) return;
+      const { width: W, depth: D } = specRef.current.footprint;
+      const snap = (v: number) => Math.round(v / 0.05) * 0.05;
+      const n = p.add(down.offset);
+      const el = specRef.current.elements.find((x) => x.id === down!.obj!.userData.elementId);
+      if (el) {
+        // نحسب المركز الجديد للعنصر ونخليه كله جوه البوث (مش مركزه بس)
+        const ox = down.start.x - el.x;
+        const oz = down.start.z - el.z;
+        const cc = clampCenter(el, snap(n.x) - ox, snap(n.z) - oz, W, D);
+        down.obj.position.x = cc.x + ox;
+        down.obj.position.z = cc.z + oz;
+      }
+      const c = ctx.current;
+      if (c) c.selection.box.setFromObject(down.obj).expandByScalar(0.03);
+      renderer.domElement.style.cursor = "grabbing";
+    };
+    const onUp = (e: PointerEvent) => {
+      if (look) {
+        look = null;
+        return;
+      }
+      const d = down;
+      down = null;
+      const wasDrag = dragging;
+      dragging = false;
+      controls.enabled = true;
+      renderer.domElement.style.cursor = "";
+      if (!d) return;
+      if (wasDrag && d.obj) {
+        const id = d.obj.userData.elementId as string;
+        const el = specRef.current.elements.find((x) => x.id === id);
+        if (el) onMoveRef.current?.(id, Math.round((el.x + d.obj.position.x - d.start.x) * 100) / 100, Math.round((el.z + d.obj.position.z - d.start.z) * 100) / 100);
+        return;
+      }
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+      onSelectRef.current(d.obj ? d.obj.userData.elementId : null);
+    };
+    const onHover = (e: PointerEvent) => {
+      if (down || look || walkRef.current || e.pointerType !== "mouse") return;
+      const obj = pick(e);
+      renderer.domElement.style.cursor = obj ? (obj.userData.elementId === selectedRef.current ? "grab" : "pointer") : "";
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
+    renderer.domElement.addEventListener("pointermove", onMovePtr);
+    renderer.domElement.addEventListener("pointermove", onHover);
     renderer.domElement.addEventListener("pointerup", onUp);
+
+    // حركة الجولة بالكيبورد
+    const keys = new Set<string>();
+    const kd = (e: KeyboardEvent) => {
+      if (!walkRef.current || recordingRef.current || (e.target as HTMLElement).closest?.("input, textarea, select")) return;
+      const k = e.key.toLowerCase();
+      if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+        keys.add(k);
+        e.preventDefault();
+      }
+    };
+    const ku = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase());
+    window.addEventListener("keydown", kd);
+    window.addEventListener("keyup", ku);
+    walkStep.current = (fwd: number, side: number, dt: number) => {
+      const dir = camera.getWorldDirection(new THREE.Vector3());
+      dir.y = 0;
+      dir.normalize();
+      const right = new THREE.Vector3(-dir.z, 0, dir.x);
+      const mv = dir.multiplyScalar(fwd).add(right.multiplyScalar(side)).multiplyScalar(1.6 * dt);
+      const { width: W, depth: D } = specRef.current.footprint;
+      const np = camera.position.clone().add(mv);
+      np.x = Math.max(-W / 2 - 4, Math.min(W / 2 + 4, np.x));
+      np.z = Math.max(-D / 2 - 4, Math.min(D / 2 + 5, np.z));
+      const delta = np.sub(camera.position);
+      camera.position.add(delta);
+      controls.target.add(delta);
+    };
+    let last = performance.now();
 
     let raf = 0;
     const loop = () => {
-      controls.update();
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (walkRef.current) {
+        const f = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0) + walkPad.current.f;
+        const sd = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0) + walkPad.current.s;
+        if (f || sd) walkStep.current?.(f, sd, dt);
+      } else controls.update();
       renderer.render(scene, camera);
       raf = requestAnimationFrame(loop);
     };
@@ -245,7 +372,11 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
       cancelAnimationFrame(raf);
       ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onDown);
+      renderer.domElement.removeEventListener("pointermove", onMovePtr);
+      renderer.domElement.removeEventListener("pointermove", onHover);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", kd);
+      window.removeEventListener("keyup", ku);
       controls.dispose();
       pmrem.dispose();
       renderer.dispose();
@@ -351,9 +482,102 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
       c.selection.visible = prev.sel;
       return url;
     },
+    async recordTour(onProgress, seconds = 14) {
+      const c = ctx.current;
+      if (!c) throw new Error("العارض مش جاهز");
+      if (recordingRef.current) throw new Error("فيه تسجيل شغال بالفعل");
+      const canvas = c.renderer.domElement;
+      if (typeof MediaRecorder === "undefined" || !canvas.captureStream) throw new Error("المتصفح ده مش بيدعم تسجيل الفيديو");
+      const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
+      if (!mime) throw new Error("المتصفح ده مش بيدعم تسجيل الفيديو");
+      const prev = { pos: c.camera.position.clone(), target: c.controls.target.clone(), sel: c.selection.visible, walk: walkRef.current };
+      walkRef.current = true; // نوقف OrbitControls أثناء التسجيل
+      recordingRef.current = true;
+      c.selection.visible = false;
+      const stream = canvas.captureStream(30);
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      const done = new Promise<Blob>((ok) => (rec.onstop = () => ok(new Blob(chunks, { type: mime.split(";")[0] }))));
+      const { width: W, depth: D, maxHeight: H } = specRef.current.footprint;
+      const R = Math.max(W, D) * 0.75 + 3;
+      const center = new THREE.Vector3(0, Math.min(H, 3) * 0.45, 0);
+      const ease = (t: number) => t * t * (3 - 2 * t);
+      rec.start(250);
+      const t0 = performance.now();
+      await new Promise<void>((resolve) => {
+        const step = () => {
+          // لو العارض اتقفل في النص نوقف بدل ما نكمّل على مشهد اتمسح
+          if (ctx.current !== c) return resolve();
+          const t = Math.min(1, (performance.now() - t0) / (seconds * 1000));
+          if (t < 0.72) {
+            // لفة كاملة حوالين البوث وهي بتنزل لمستوى العين
+            const k = t / 0.72;
+            const a = Math.PI * 0.5 - k * Math.PI * 2;
+            c.camera.position.set(Math.cos(a) * R, 1.7 + (1 - ease(k)) * (H * 0.9), Math.sin(a) * R);
+            c.camera.lookAt(center);
+          } else {
+            // دخول من الممر لجوه البوث
+            const k = ease((t - 0.72) / 0.28);
+            c.camera.position.set(0, 1.65, R - k * (R - D * 0.15));
+            c.camera.lookAt(new THREE.Vector3(0, 1.5 - k * 0.1, -D / 2));
+          }
+          onProgress?.(t);
+          if (t < 1) requestAnimationFrame(step);
+          else resolve();
+        };
+        step();
+      });
+      rec.stop();
+      stream.getTracks().forEach((tr) => tr.stop());
+      recordingRef.current = false;
+      if (ctx.current !== c) throw new Error("اتقفل العارض أثناء التسجيل");
+      walkRef.current = prev.walk;
+      c.camera.position.copy(prev.pos);
+      c.controls.target.copy(prev.target);
+      c.camera.lookAt(prev.target);
+      c.selection.visible = prev.sel;
+      return done;
+    },
+
   }));
 
+  const toggleWalk = () => {
+    const c = ctx.current;
+    if (!c) return;
+    const next = !walkRef.current;
+    walkRef.current = next;
+    setWalk(next);
+    document.body.dataset.walk = next ? "1" : "";
+    if (next) {
+      onSelectRef.current(null);
+      setAutoRotate(false);
+      const { depth: D } = specRef.current.footprint;
+      // نبدأ من الممر على مستوى العين
+      c.camera.position.set(0, 1.6, D / 2 + 2.2);
+      c.controls.target.set(0, 1.5, 0);
+      c.camera.lookAt(c.controls.target);
+    } else {
+      fit("iso", c.camera, c.controls);
+      setViewState("iso");
+    }
+  };
+  useEffect(
+    () => () => {
+      document.body.dataset.walk = "";
+    },
+    [],
+  );
+
   const setView = (v: ViewName) => {
+    if (walkRef.current) {
+      walkRef.current = false;
+      setWalk(false);
+      document.body.dataset.walk = "";
+    }
+
     const c = ctx.current;
     if (c) fit(v, c.camera, c.controls);
     setViewState(v);
@@ -384,8 +608,38 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
         <button className={`tog ${night ? "on" : ""}`} onClick={() => setNight(!night)} title="إضاءة مسائية">
           <Icon name="moon" /> مسائي
         </button>
+        <button className={`tog ${walk ? "on" : ""}`} onClick={toggleWalk} title="جولة بعين الزائر (W A S D)">
+          <Icon name="walk" /> جولة
+        </button>
       </div>
-      <div className="vt-hint">اضغط على أي عنصر لتعديله · اسحب للدوران · Scroll للتقريب</div>
+      {walk ? (
+        <>
+          <div className="walk-pad" aria-label="تحكم الجولة">
+            {(
+              [
+                ["↑", 1, 0, "قدام"],
+                ["←", 0, -1, "شمال"],
+                ["↓", -1, 0, "ورا"],
+                ["→", 0, 1, "يمين"],
+              ] as [string, number, number, string][]
+            ).map(([l, f, sd, name]) => (
+              <button
+                key={l}
+                onPointerDown={() => (walkPad.current = { f, s: sd })}
+                onPointerUp={() => (walkPad.current = { f: 0, s: 0 })}
+                onPointerLeave={() => (walkPad.current = { f: 0, s: 0 })}
+                aria-label={name}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          <div className="vt-hint walk-hint">W A S D أو الأسهم للمشي · اسحب للتلفت</div>
+        </>
+      ) : (
+        <div className="vt-hint">اضغط على عنصر لتحديده ثم اسحبه لتحريكه · اسحب للدوران · Scroll للتقريب</div>
+      )}
+
       {busy && (
         <div className="viewer-busy">
           <div className="pulse" />

@@ -1,4 +1,4 @@
-import { estimateCost, finalizeCost } from "./cost";
+import { estimateCost, finalizeCost, regionFor } from "./cost";
 import { ELEMENT_TYPES, MATERIALS, type BoothElement, type BoothInput, type BoothSpec } from "./schema";
 
 /**
@@ -39,10 +39,23 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
   const closed = (s: Side) => !open.includes(s);
   const { primary, secondary, accent } = input.colors;
   const neutral = input.style === "luxury" ? "#1c1c1e" : input.style === "natural" ? "#efe6d8" : "#f4f5f7";
+  const tier = input.tier ?? "balanced";
   const wallMat: BoothElement["material"] =
-    input.style === "luxury" || input.style === "natural" ? "wood_veneer" : input.style === "tech" ? "fabric_tension" : "mdf_painted";
+    tier === "economy"
+      ? "mdf_painted"
+      : input.style === "luxury" || input.style === "natural" || (tier === "premium" && input.style !== "tech")
+        ? "wood_veneer"
+        : input.style === "tech" || tier === "premium"
+          ? "fabric_tension"
+          : "mdf_painted";
   const floorMat: BoothElement["material"] =
-    input.style === "luxury" || input.style === "natural" ? "laminate_wood" : input.style === "industrial" || input.style === "tech" ? "vinyl_floor" : "carpet";
+    tier === "economy"
+      ? "carpet"
+      : input.style === "luxury" || input.style === "natural" || (tier === "premium" && input.style !== "tech" && input.style !== "industrial")
+        ? "laminate_wood"
+        : input.style === "industrial" || input.style === "tech"
+          ? "vinyl_floor"
+          : "carpet";
 
   const t = 0.1;
   const platformH = has("raised_floor") ? 0.1 : 0.02;
@@ -423,15 +436,19 @@ export function sanitizeSpec(spec: BoothSpec, input: BoothInput): { spec: BoothS
   const ids = new Set<string>();
   const elements: BoothElement[] = [];
 
-  for (const raw of spec.elements) {
+  for (const raw of spec.elements.slice(0, 400)) {
     if (!ELEMENT_TYPES.includes(raw.type)) continue;
     const e: BoothElement = { ...raw };
+    e.id = String(e.id ?? "").slice(0, 60);
+    e.label = String(e.label ?? "").slice(0, 120);
+    e.text = String(e.text ?? "").slice(0, 200);
+    e.notes = String(e.notes ?? "").slice(0, 600);
     e.material = MATERIALS.includes(e.material) ? e.material : "mdf_painted";
     e.color = HEX.test(e.color) ? e.color : input.colors.secondary;
     e.width = clamp(num(e.width, 0.5), 0.02, Math.max(W, D));
     e.depth = clamp(num(e.depth, 0.5), 0.02, Math.max(W, D));
     e.height = clamp(num(e.height, 1), 0.01, H);
-    e.rotationY = num(e.rotationY, 0);
+    e.rotationY = num(e.rotationY, 0) % 360;
     e.y = clamp(num(e.y, 0), 0, H);
     if (e.y + e.height > H + 1e-6) {
       warnings.push(`تم ضبط ارتفاع "${e.label}" ليلتزم بالحد الأقصى ${H} م`);
@@ -483,7 +500,16 @@ export function sanitizeSpec(spec: BoothSpec, input: BoothInput): { spec: BoothS
       palette,
       footprint: { width: W, depth: D, maxHeight: H },
       elements,
-      cost: finalizeCost(spec.cost),
+      title: String(spec.title ?? "").slice(0, 160),
+      conceptSummary: String(spec.conceptSummary ?? "").slice(0, 3000),
+      fabricationNotes: (spec.fabricationNotes ?? []).slice(0, 40).map((n) => String(n).slice(0, 500)),
+      timelineDays: clamp(num(spec.timelineDays, 14), 1, 365),
+      cost: finalizeCost({
+        ...spec.cost,
+        // العملة لازم تكون كود ISO من 3 حروف (بتتطبع جوه HTML)
+        currency: /^[A-Z]{3}$/.test(spec.cost.currency) ? spec.cost.currency : /^[A-Z]{3}$/.test(input.currency ?? "") ? input.currency! : regionFor(input.country).currency,
+        items: spec.cost.items.map((i) => ({ ...i, item: String(i.item).slice(0, 200), specification: String(i.specification).slice(0, 400), unit: String(i.unit).slice(0, 30), source: String(i.source).slice(0, 400) })),
+      }),
     },
     warnings,
   };

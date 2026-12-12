@@ -1,3 +1,4 @@
+import { guard, readJson } from "@/lib/guard";
 import { chat } from "@/lib/ai";
 import { applyPatch } from "@/lib/ai/chatPrompt";
 import { ProviderRequestSchema } from "@/lib/ai/requestSchema";
@@ -23,7 +24,9 @@ const Schema = z.object({
 });
 
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
+  const blocked = guard(req, { name: "chat", perMinute: 30, maxBytes: 9000000 });
+  if (blocked) return blocked;
+  const body = await readJson(req, 9000000).catch(() => null);
   const parsed = Schema.safeParse(body);
   if (!parsed.success) return Response.json({ error: "بيانات غير صالحة" }, { status: 400 });
   const { brief, messages, provider } = parsed.data;

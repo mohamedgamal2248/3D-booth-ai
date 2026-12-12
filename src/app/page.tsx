@@ -7,16 +7,30 @@ import { ChatPanel, type UiMessage } from "@/components/ChatPanel";
 import { CostSummary } from "@/components/CostSummary";
 import { Icon } from "@/components/Icon";
 import { Inspector } from "@/components/Inspector";
+const ArDialog = dynamic(() => import("@/components/ArDialog").then((m) => m.ArDialog), { ssr: false });
+import { Tour } from "@/components/Tour";
 import { DEFAULT_SETTINGS, SettingsDialog, providerLabel, providerPayload, type AiSettings } from "@/components/SettingsDialog";
 import type { BoothViewerHandle } from "@/components/BoothViewer";
 import type { AiProvider } from "@/lib/ai/types";
 import { estimateCost } from "@/lib/cost";
 import { floorPlanDxf, floorPlanSvg, printFiles } from "@/lib/export/drawings";
-import { buildProjectZip, downloadBlob, exportGlb, exportStl } from "@/lib/export/package";
+import { ELEVATION_LABELS, ELEVATION_SIDES, elevationSvg, elevationsDxf } from "@/lib/export/elevations";
+import { proposalHtml, type ProposalLang } from "@/lib/export/proposal";
+import { findUrl } from "@/lib/brand";
+import { TIER_INFO, VARIANT_TIERS, tierInput } from "@/lib/variants";
+import { downloadBlob } from "@/lib/download";
+// أدوات التصدير (فيها three.js exporters) بتتحمّل وقت الاستخدام بس
+const exporters = () => import("@/lib/export/package");
 import { bomCsv, formatMoney, reportHtml } from "@/lib/export/report";
 import { generateRulesSpec } from "@/lib/generator";
-import { BoothInputSchema, type BoothElement, type BoothInput, type BoothSpec, type GenerationResult } from "@/lib/schema";
+import { BoothInputSchema, type BoothElement, type BoothInput, type BoothSpec, type GenerationResult, type Tier } from "@/lib/schema";
 import { decodeProject, encodeProject } from "@/lib/share";
+import { safeProject } from "@/lib/safeProject";
+import { clampCenter, halfExtents } from "@/lib/extents";
+import { isSafeImageDataUrl } from "@/lib/safeImage";
+import { analyzeDesign, autoFixOverlaps, findFreeSpot, heatmapSvg } from "@/lib/analysis";
+import { LIBRARY, type LibraryItem } from "@/lib/library";
+import { EMPTY_REVIEW, REVIEW_STATUS, commentsToNotes, safeReview, type Review } from "@/lib/review";
 import type { BrandAssets } from "@/lib/three/textures";
 
 const BoothViewer = dynamic(() => import("@/components/BoothViewer").then((m) => m.BoothViewer), {
@@ -38,6 +52,7 @@ const DEFAULT_INPUT: BoothInput = {
   height: 4,
   boothType: "corner",
   style: "modern",
+  tier: "balanced",
   features: ["reception_counter", "screens", "storage_room", "meeting_area", "hanging_sign", "lightbox", "plants", "spotlights", "brochure_stand"],
   screensCount: 2,
   visitorsCapacity: 12,
@@ -64,7 +79,16 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const timeLabel = () => new Date().toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
 
-type BottomTab = "cost" | "elements" | "plan" | "files" | "versions";
+type BottomTab = "cost" | "review" | "analysis" | "variants" | "elements" | "plan" | "files" | "versions";
+
+interface Variant {
+  tier: Tier;
+  input: BoothInput;
+  status: "loading" | "done" | "error";
+  result?: GenerationResult;
+  error?: string;
+  log?: string;
+}
 type Pane = "chat" | "design" | "brief";
 
 export default function Studio() {
@@ -92,6 +116,17 @@ export default function Studio() {
   const [toast, setToast] = useState<string | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [variants, setVariants] = useState<Variant[]>([]);
+  const [variantsBusy, setVariantsBusy] = useState(false);
+  const [planView, setPlanView] = useState<"plan" | "elevations">("plan");
+  const [arOpen, setArOpen] = useState(false);
+  const [review, setReview] = useState<Review>(EMPTY_REVIEW);
+  const [draftComment, setDraftComment] = useState("");
+  const [tourPane, setTourPane] = useState<Pane | null>(null);
+  const onTourStep = useCallback((p: Pane | null) => {
+    setTourPane(p);
+    if (p) setPane(p);
+  }, []);
   const viewer = useRef<BoothViewerHandle>(null);
   const spec = result.spec;
 
@@ -113,12 +148,17 @@ export default function Studio() {
     (async () => {
       const hash = location.hash.match(/#p=([\w-]+)/)?.[1];
       if (hash) {
-        const p = await decodeProject(hash);
+        const raw = await decodeProject(hash);
+        const p = safeProject(raw);
+        if (!p) notify("رابط المشاركة غير صالح");
         if (p) {
-          const inp = BoothInputSchema.parse(p.input);
+          const inp = p.input;
           setInput(inp);
           setResultInput(inp);
           setResult(p.result);
+          const rv = safeReview(raw?.review);
+          setReview(rv);
+          if (rv.comments.length || rv.status !== "draft") setTab("review");
           notify("تم فتح المشروع المشارك");
           history.replaceState(null, "", location.pathname);
           setLoaded(true);
@@ -127,14 +167,24 @@ export default function Studio() {
       }
       try {
         const saved = JSON.parse(localStorage.getItem(LS_PROJECT) || "null");
-        if (saved?.result?.spec?.elements) {
-          const inp = BoothInputSchema.parse(saved.input);
-          setInput(inp);
-          setResultInput(BoothInputSchema.parse(saved.resultInput ?? saved.input));
-          setResult(saved.result);
-          setMessages(saved.messages ?? []);
-          setVersions(saved.versions ?? []);
-          if (saved.logo) setLogo(saved.logo);
+        const proj = saved && safeProject({ input: saved.resultInput ?? saved.input, result: saved.result });
+        if (proj) {
+          setInput(BoothInputSchema.parse(saved.input));
+          setResultInput(proj.input);
+          setResult(proj.result);
+          setMessages(
+            (Array.isArray(saved.messages) ? saved.messages : [])
+              .filter((m: UiMessage) => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string")
+              .map((m: UiMessage) => ({ id: String(m.id ?? uid()), role: m.role, text: m.text, changed: Array.isArray(m.changed) ? m.changed.map(String) : undefined, error: !!m.error })),
+          );
+          setVersions(
+            (Array.isArray(saved.versions) ? saved.versions : []).flatMap((v: Version) => {
+              const ok = safeProject(v);
+              return ok ? [{ id: String(v.id), at: String(v.at), label: String(v.label), ...ok }] : [];
+            }),
+          );
+          setReview(safeReview(saved.review));
+          if (isSafeImageDataUrl(saved.logo)) setLogo(saved.logo);
         }
       } catch {}
       setLoaded(true);
@@ -153,6 +203,7 @@ export default function Studio() {
           messages: messages.slice(-30).map((m) => ({ ...m, images: undefined })),
           versions: versions.slice(0, 6),
           logo: logo && logo.length < 400_000 ? logo : null,
+          review,
         };
         localStorage.setItem(LS_PROJECT, JSON.stringify(data));
       } catch {
@@ -160,7 +211,7 @@ export default function Studio() {
       }
     }, 600);
     return () => window.clearTimeout(t);
-  }, [loaded, input, resultInput, result, messages, versions, logo]);
+  }, [loaded, input, resultInput, result, messages, versions, logo, review]);
 
   useEffect(() => {
     if (!logo) return setLogoImg(null);
@@ -203,8 +254,17 @@ export default function Studio() {
           n.depth = Math.min(Math.max(0.02, n.depth), Math.max(W, D));
           n.height = Math.min(Math.max(0.01, n.height), H);
           n.y = Math.min(Math.max(0, n.y), H - n.height);
-          n.x = Math.min(Math.max(n.x, -W / 2), W / 2);
-          n.z = Math.min(Math.max(n.z, -D / 2), D / 2);
+          if (n.type === "platform") return { ...n, x: 0, z: 0, width: W, depth: D, rotationY: 0 };
+          // لو الأبعاد/الدوران خلّت العنصر أكبر من البوث، نصغّره بنفس النسبة
+          const ext = halfExtents(n);
+          if (ext.hx * 2 > W || ext.hz * 2 > D) {
+            const s = Math.min(W / (ext.hx * 2), D / (ext.hz * 2));
+            n.width = Math.round(n.width * s * 100) / 100;
+            n.depth = Math.round(n.depth * s * 100) / 100;
+          }
+          const cc = clampCenter(n, n.x, n.z, W, D);
+          n.x = Math.round(cc.x * 100) / 100;
+          n.z = Math.round(cc.z * 100) / 100;
           return n;
         }),
       });
@@ -244,6 +304,41 @@ export default function Studio() {
     commitSpec({ ...spec, elements: [...spec.elements, { ...selected, id, label: selected.label + " (نسخة)", x: r2(selected.x + 0.3), z: r2(selected.z + 0.3) }] });
     setSelectedId(id);
   };
+  const addElement = (item: LibraryItem) => {
+    const proto = { ...item.make(spec, resultInput.companyName), id: `${item.type}_${uid()}`, x: 0, z: 0 } as BoothElement;
+    const at = findFreeSpot(spec, proto);
+    const el = { ...proto, ...at };
+    commitSpec({ ...spec, elements: [...spec.elements, el] });
+    setSelectedId(el.id);
+    setSideTab("element");
+    notify(`اتضاف ${item.label} — اسحبه في الـ 3D لمكانه`);
+  };
+  const fixOverlaps = () => {
+    const f = autoFixOverlaps(spec);
+    if (!f.moved.length) return notify("مفيش تداخل يتصلّح تلقائياً");
+    commitSpec(f.spec);
+    notify(`اتحركت ${f.moved.length} عناصر لفصل التداخل`);
+  };
+  const addComment = () => {
+    const text = draftComment.trim();
+    if (!text) return;
+    setReview((r) => ({
+      ...r,
+      status: r.status === "approved" ? "changes" : r.status,
+      comments: [...r.comments, { id: uid(), elementId: selected?.id ?? null, elementLabel: selected?.label ?? "", text: text.slice(0, 1000), author: r.reviewer, at: new Date().toLocaleString("ar-EG", { dateStyle: "short", timeStyle: "short" }), resolved: false }],
+    }));
+    setDraftComment("");
+  };
+  const applyComments = () => {
+    const notes = commentsToNotes(review.comments);
+    if (!notes) return notify("مفيش تعليقات مفتوحة");
+    const base = validInput();
+    if (!base) return;
+    const next = { ...base, notes: `${base.notes ? base.notes + "\n\n" : ""}${notes}`.slice(0, 2000) };
+    setInput(next);
+    setReview((r) => ({ ...r, comments: r.comments.map((c) => ({ ...c, resolved: true })) }));
+    build(next);
+  };
   const recalcCost = () => {
     commitSpec({ ...spec, cost: estimateCost(spec.elements, resultInput) });
     setCostStale(false);
@@ -254,7 +349,7 @@ export default function Studio() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select, [contenteditable]")) return;
+      if (t.closest("input, textarea, select, [contenteditable]") || document.body.dataset.walk) return;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -292,12 +387,27 @@ export default function Studio() {
     const next = [...messages, userMsg];
     setMessages(next);
     setChatBusy(true);
+    let brief = input;
+    const site = findUrl(text);
+    if (site) {
+      const got = await importBrand(site);
+      if (got) brief = { ...input, ...got.patch };
+      setMessages((m) => [
+        ...m,
+        {
+          id: uid(),
+          role: "assistant",
+          text: got ? `سحبت الهوية من ${site}: ${[got.patch.companyName && "الاسم", got.patch.tagline && "الشعار", got.patch.colors && "الألوان", got.logo && "اللوجو"].filter(Boolean).join("، ")}.` : `ما قدرتش أفتح ${site}، كمّل بالكلام وأنا أملا البيانات.`,
+          changed: got ? Object.keys(got.patch) : undefined,
+        },
+      ]);
+    }
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          brief: input,
+          brief,
           provider: providerPayload(settings),
           messages: next.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, text: m.text, images: m.images })),
         }),
@@ -311,7 +421,7 @@ export default function Studio() {
         setSideTab("brief");
       }
       // أول صورة مع لوجو → استخدمها كلوجو لو مفيش
-      if (images.length && !logo && /لوجو|شعار|logo/i.test(text)) setLogo(images[0]);
+      if (images.length && !logo && /لوجو|شعار|logo/i.test(text) && isSafeImageDataUrl(images[0])) setLogo(images[0]);
       setMessages((m) => [...m, { id: uid(), role: "assistant", text: j.reply, changed: j.changed }]);
     } catch (e) {
       setMessages((m) => [...m, { id: uid(), role: "assistant", text: `حصلت مشكلة: ${e instanceof Error ? e.message : e}`, error: true }]);
@@ -321,53 +431,69 @@ export default function Studio() {
   }
 
   /* ---------------- البناء ---------------- */
-  async function build() {
+  /** طلب تصميم واحد من السيرفر (NDJSON stream) */
+  async function generateOnce(inp: BoothInput, onStatus: (m: string) => void): Promise<GenerationResult> {
+    const res = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input: inp, provider: providerPayload(settings) }),
+    });
+    if (!res.ok || !res.body) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(j.error || `HTTP ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    let final: GenerationResult | null = null;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "status") onStatus(ev.message);
+        else if (ev.type === "result") final = ev.result;
+        else if (ev.type === "error") throw new Error(ev.message);
+      }
+    }
+    if (!final) throw new Error("لم يصل التصميم");
+    return final;
+  }
+
+  function applyResult(done: GenerationResult, inp: BoothInput, label?: string) {
+    setPast((p) => [...p.slice(-49), result.spec]);
+    setFuture([]);
+    setResult(done);
+    setResultInput(inp);
+    setCostStale(false);
+    select(null);
+    setVersions((v) => [{ id: uid(), at: timeLabel(), label: label ?? `${inp.width}×${inp.depth} · ${done.source === "ai" ? done.model : "محلي"}`, input: inp, result: done }, ...v].slice(0, 12));
+  }
+
+  const validInput = () => {
     const parsed = BoothInputSchema.safeParse(input);
     if (!parsed.success) {
       notify("راجع البيانات: " + parsed.error.issues.map((i) => i.path.join(".")).join("، "));
-      return;
+      return null;
     }
+    return parsed.data;
+  };
+
+  async function build(override?: BoothInput) {
+    const inp = override ?? validInput();
+    if (!inp) return;
     setBuilding(true);
     setBuildLog(["بدء البناء…"]);
     setPane("design");
     select(null);
     try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ input: parsed.data, provider: providerPayload(settings) }),
-      });
-      if (!res.ok || !res.body) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || `HTTP ${res.status}`);
-      }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      let final: GenerationResult | null = null;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          const ev = JSON.parse(line);
-          if (ev.type === "status") setBuildLog((l) => [...l, ev.message]);
-          else if (ev.type === "result") final = ev.result;
-          else if (ev.type === "error") throw new Error(ev.message);
-        }
-      }
-      if (!final) throw new Error("لم يصل التصميم");
-      const done = final;
-      setPast((p) => [...p.slice(-49), result.spec]);
-      setFuture([]);
-      setResult(done);
-      setResultInput(parsed.data);
-      setCostStale(false);
-      setVersions((v) => [{ id: uid(), at: timeLabel(), label: `${parsed.data.width}×${parsed.data.depth} · ${done.source === "ai" ? done.model : "محلي"}`, input: parsed.data, result: done }, ...v].slice(0, 12));
+      const done = await generateOnce(inp, (m) => setBuildLog((l) => [...l, m]));
+      applyResult(done, inp);
       setMessages((m) => [
         ...m,
         {
@@ -383,10 +509,66 @@ export default function Studio() {
     }
   }
 
+  /** 3 بدائل (اقتصادي / متوازن / فاخر) بالتوازي للمقارنة */
+  async function buildVariants() {
+    const inp = validInput();
+    if (!inp) return;
+    const list: Variant[] = VARIANT_TIERS.map((t) => ({ tier: t, input: tierInput(inp, t), status: "loading" }));
+    setVariants(list);
+    setVariantsBusy(true);
+    setTab("variants");
+    setPane("design");
+    window.setTimeout(() => document.getElementById("bottom")?.scrollIntoView({ behavior: "smooth" }), 50);
+    const patch = (tier: Tier, p: Partial<Variant>) => setVariants((vs) => vs.map((v) => (v.tier === tier ? { ...v, ...p } : v)));
+    await Promise.all(
+      list.map(async (v) => {
+        try {
+          const r = await generateOnce(v.input, (m) => patch(v.tier, { log: m }));
+          patch(v.tier, { status: "done", result: r });
+        } catch (e) {
+          patch(v.tier, { status: "error", error: e instanceof Error ? e.message : String(e) });
+        }
+      }),
+    );
+    setVariantsBusy(false);
+    notify("البدائل جاهزة للمقارنة");
+  }
+
+  function openVariant(v: Variant) {
+    if (!v.result) return;
+    applyResult(v.result, v.input, `بديل ${TIER_INFO[v.tier].label} · ${v.result.source === "ai" ? v.result.model : "محلي"}`);
+    setInput(v.input);
+    notify(`تم فتح البديل ${TIER_INFO[v.tier].label}`);
+  }
+
+  /* ---------------- استيراد الهوية من موقع الشركة ---------------- */
+  async function importBrand(url: string): Promise<{ patch: Partial<BoothInput>; logo: boolean } | null> {
+    try {
+      const res = await fetch("/api/brand", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+      const patch: Partial<BoothInput> = {};
+      if (j.companyName) patch.companyName = String(j.companyName).slice(0, 80);
+      if (j.tagline) patch.tagline = String(j.tagline).slice(0, 120);
+      if (j.colors) patch.colors = j.colors;
+      const changed = Object.keys(patch);
+      setInput((cur) => ({ ...cur, ...patch }));
+      if (isSafeImageDataUrl(j.logo)) setLogo(j.logo);
+      setFlash(new Set(changed));
+      window.setTimeout(() => setFlash(new Set()), 2200);
+      setSideTab("brief");
+      notify(`تم استيراد هوية ${j.companyName || "الشركة"}${j.logo ? " مع اللوجو" : ""}`);
+      return { patch, logo: !!j.logo };
+    } catch (e) {
+      notify(`تعذّر الاستيراد: ${e instanceof Error ? e.message : e}`);
+      return null;
+    }
+  }
+
   /* ---------------- المشاركة والتصدير ---------------- */
   async function share() {
     try {
-      const code = await encodeProject({ input: resultInput, result });
+      const code = await encodeProject({ input: resultInput, result, review });
       const url = `${location.origin}${location.pathname}#p=${code}`;
       await navigator.clipboard.writeText(url).catch(() => {});
       notify(url.length > 60000 ? "الرابط طويل جداً — استخدم حزمة المشروع بدلاً منه" : "تم نسخ رابط المشاركة");
@@ -408,6 +590,20 @@ export default function Studio() {
       setExporting(null);
     }
   }
+  /** ملف العرض: بيفتح في تبويب جديد جاهز للطباعة / الحفظ PDF */
+  function openProposal(lang: ProposalLang) {
+    const w = window.open("", "_blank");
+    try {
+      const html = proposalHtml({ spec, input: resultInput, result, images: snapshots(), logo, lang, autoPrint: false });
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      if (w) w.location.href = url;
+      else downloadBlob(new Blob([html], { type: "text/html" }), `${slug}-proposal-${lang}.html`);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      w?.close();
+      notify(`تعذّر إنشاء ملف العرض: ${e instanceof Error ? e.message : e}`);
+    }
+  }
   const downloads: { icon: string; label: string; desc: string; act: () => Promise<void> | void; main?: boolean }[] = [
     {
       icon: "layers",
@@ -417,25 +613,40 @@ export default function Studio() {
       act: async () => {
         const booth = viewer.current?.getBooth();
         if (!booth) throw new Error("العارض غير جاهز");
+        const { buildProjectZip } = await exporters();
         const blob = await buildProjectZip({ result, input: resultInput, booth, logoDataUrl: logo, snapshots: snapshots() }, (m) => setExporting(m));
         downloadBlob(blob, `${slug}-booth-project.zip`);
       },
     },
-    { icon: "cube", label: "نموذج GLB", desc: "Blender · SketchUp · ويب", act: async () => downloadBlob(new Blob([await exportGlb(viewer.current!.getBooth()!)], { type: "model/gltf-binary" }), `${slug}-booth.glb`) },
-    { icon: "cube", label: "STL ماكيت 1:50", desc: "للطابعة ثلاثية الأبعاد", act: () => downloadBlob(new Blob([exportStl(viewer.current!.getBooth()!, 1 / 50).buffer as ArrayBuffer], { type: "model/stl" }), `${slug}-booth-1-50.stl`) },
+    { icon: "elevation", label: "الواجهات DXF", desc: "4 واجهات بالمليمتر", act: () => downloadBlob(new Blob([elevationsDxf(spec)], { type: "application/dxf" }), `${slug}-elevations.dxf`) },
+    { icon: "cube", label: "نموذج GLB", desc: "Blender · SketchUp · ويب", act: async () => downloadBlob(new Blob([await (await exporters()).exportGlb(viewer.current!.getBooth()!)], { type: "model/gltf-binary" }), `${slug}-booth.glb`) },
+    { icon: "cube", label: "STL ماكيت 1:50", desc: "للطابعة ثلاثية الأبعاد", act: async () => downloadBlob(new Blob([(await exporters()).exportStl(viewer.current!.getBooth()!, 1 / 50).buffer as ArrayBuffer], { type: "model/stl" }), `${slug}-booth-1-50.stl`) },
     { icon: "plan", label: "مخطط DXF", desc: "AutoCAD بالمليمتر", act: () => downloadBlob(new Blob([floorPlanDxf(spec)], { type: "application/dxf" }), `${slug}-floor-plan.dxf`) },
     { icon: "file", label: "قائمة التكلفة CSV", desc: "Excel", act: () => downloadBlob(new Blob([bomCsv(spec)], { type: "text/csv" }), `${slug}-bom.csv`) },
     { icon: "file", label: "تقرير التكلفة", desc: "HTML قابل للطباعة PDF", act: () => downloadBlob(new Blob([reportHtml(spec, resultInput, result, snapshots().slice(0, 2))], { type: "text/html" }), `${slug}-cost-summary.html`) },
+    {
+      icon: "video",
+      label: "فيديو جولة",
+      desc: "لفة حوالين البوث ودخول (WebM ‏14 ث)",
+      act: async () => {
+        const blob = await viewer.current!.recordTour((p) => setExporting(`تسجيل الفيديو ${Math.round(p * 100)}%`));
+        downloadBlob(blob, `${slug}-walkthrough.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+      },
+    },
     { icon: "image", label: "صور المناظير", desc: "PNG 1600×1000", act: () => snapshots().forEach((s, i) => setTimeout(() => fetch(s.dataUrl).then((r) => r.blob()).then((b) => downloadBlob(b, `${slug}-${s.name}.png`)), i * 300)) },
   ];
   const prints = useMemo(() => printFiles(spec, { companyName: resultInput.companyName, tagline: resultInput.tagline, logoDataUrl: logo }), [spec, resultInput, logo]);
   const planSvg = useMemo(() => floorPlanSvg(spec), [spec]);
+  const elevSvgs = useMemo(() => (planView === "elevations" ? ELEVATION_SIDES.map((sd) => ({ side: sd, svg: elevationSvg(spec, sd) })) : []), [spec, planView]);
+  const fit = (svg: string) => svg.replace(/<\?xml[^>]*\?>\s*/, "").replace(/<svg ([^>]*?)width="[\d.]+" height="[\d.]+"/, '<svg $1width="100%"');
 
+  const analysis = useMemo(() => analyzeDesign(spec, resultInput), [spec, resultInput]);
+  const heatSvg = useMemo(() => (tab === "analysis" ? heatmapSvg(spec, analysis) : ""), [tab, spec, analysis]);
   const modelLabel = providerLabel(settings, serverKeys);
   const area = r2(spec.footprint.width * spec.footprint.depth);
 
   return (
-    <div className="studio" data-pane={pane}>
+    <div className="studio" data-pane={pane} data-tour={tourPane ?? undefined}>
       <header className="topbar">
         <div className="brand">
           <span className="mark" aria-hidden="true">
@@ -450,6 +661,7 @@ export default function Studio() {
           <span className="project-name">{resultInput.companyName}</span>
           <span className="project-meta">
             {spec.footprint.width}×{spec.footprint.depth} م · {area} م² · {result.source === "ai" ? "AI" : "محلي"}
+            {review.status !== "draft" && ` · ${REVIEW_STATUS[review.status]}`}
           </span>
         </div>
         <div className="actions">
@@ -473,10 +685,16 @@ export default function Studio() {
           >
             <Icon name="download" /> تصدير
           </button>
+          <button className="btn ghost" onClick={() => setArOpen(true)} title="شوف البوث في مكانك بالواقع المعزز">
+            <Icon name="ar" /> <span className="hide-sm">AR</span>
+          </button>
+          <button className="btn ghost hide-sm" onClick={() => openProposal("ar")} title="ملف عرض للعميل جاهز للطباعة PDF">
+            <Icon name="presentation" /> ملف العرض
+          </button>
           <button className="icon-btn" onClick={() => setSettingsOpen(true)} title="الإعدادات" aria-label="الإعدادات">
             <Icon name="settings" />
           </button>
-          <button className="btn primary" onClick={build} disabled={building}>
+          <button className="btn primary" onClick={() => build()} disabled={building}>
             <Icon name="sparkles" /> {building ? "جاري البناء…" : "ابني البوث"}
           </button>
         </div>
@@ -504,13 +722,13 @@ export default function Studio() {
             modelLabel={modelLabel}
             canBuild={!building}
             onSend={sendChat}
-            onBuild={build}
+            onBuild={() => build()}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         </aside>
 
         <main className="col col-main">
-          <BoothViewer ref={viewer} spec={spec} brand={brand} selectedId={selectedId} onSelect={select} busy={building} busyText={buildLog[buildLog.length - 1]} />
+          <BoothViewer ref={viewer} spec={spec} brand={brand} selectedId={selectedId} onSelect={select} onMove={(id, x, z) => updateElement(id, { x, z })} busy={building || variantsBusy} busyText={variantsBusy ? "جاري تصميم 3 بدائل…" : buildLog[buildLog.length - 1]} />
 
           <div className="summary-strip">
             <div className="stat">
@@ -548,8 +766,11 @@ export default function Studio() {
               {(
                 [
                   ["cost", "coins", "التكلفة"],
+                  ["analysis", "chart", `التحليل · ${analysis.score}`],
+                  ["review", "comment", `المراجعة${review.comments.filter((c) => !c.resolved).length ? ` (${review.comments.filter((c) => !c.resolved).length})` : ""}`],
+                  ["variants", "compare", `البدائل${variants.length ? ` (${variants.filter((v) => v.status === "done").length}/3)` : ""}`],
                   ["elements", "layers", "المكونات"],
-                  ["plan", "plan", "المخطط 2D"],
+                  ["plan", "plan", "المخطط والواجهات"],
                   ["files", "download", "الملفات"],
                   ["versions", "history", `الإصدارات${versions.length ? ` (${versions.length})` : ""}`],
                 ] as [BottomTab, string, string][]
@@ -625,7 +846,231 @@ export default function Studio() {
               </div>
             )}
 
-            {tab === "plan" && <div className="plan-view" dangerouslySetInnerHTML={{ __html: planSvg.replace(/<svg ([^>]*?)width="[\d.]+" height="[\d.]+"/, '<svg $1width="100%"') }} />}
+            {tab === "plan" && (
+              <div>
+                <div className="seg plan-switch">
+                  <button className={planView === "plan" ? "on" : ""} onClick={() => setPlanView("plan")}>
+                    مخطط أرضي
+                  </button>
+                  <button className={planView === "elevations" ? "on" : ""} onClick={() => setPlanView("elevations")}>
+                    الواجهات (4)
+                  </button>
+                </div>
+                {planView === "plan" ? (
+                  <div className="plan-view" dangerouslySetInnerHTML={{ __html: fit(planSvg) }} />
+                ) : (
+                  <div className="elev-grid">
+                    {elevSvgs.map((e) => (
+                      <div key={e.side} className="elev-card" title={ELEVATION_LABELS[e.side].ar} dangerouslySetInnerHTML={{ __html: fit(e.svg) }} />
+                    ))}
+                  </div>
+                )}
+                <div className="plan-actions">
+                  <button className="btn sm" onClick={() => downloadBlob(new Blob([floorPlanDxf(spec)], { type: "application/dxf" }), `${slug}-floor-plan.dxf`)}>
+                    <Icon name="download" size={14} /> المخطط DXF
+                  </button>
+                  <button className="btn sm" onClick={() => downloadBlob(new Blob([elevationsDxf(spec)], { type: "application/dxf" }), `${slug}-elevations.dxf`)}>
+                    <Icon name="download" size={14} /> الواجهات DXF
+                  </button>
+                  <button
+                    className="btn sm"
+                    onClick={() => ELEVATION_SIDES.forEach((sd, i) => setTimeout(() => downloadBlob(new Blob([elevationSvg(spec, sd)], { type: "image/svg+xml" }), `${slug}-elevation-${sd}.svg`), i * 250))}
+                  >
+                    <Icon name="download" size={14} /> الواجهات SVG
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {tab === "review" && (
+              <div className="review">
+                <div className="review-status">
+                  <div className="seg">
+                    {(Object.keys(REVIEW_STATUS) as Review["status"][]).map((k) => (
+                      <button key={k} className={review.status === k ? "on" : ""} onClick={() => setReview((r) => ({ ...r, status: k }))}>
+                        {k === "approved" && <Icon name="check" size={13} />} {REVIEW_STATUS[k]}
+                      </button>
+                    ))}
+                  </div>
+                  <input className="reviewer" placeholder="اسم المراجع" value={review.reviewer} maxLength={60} onChange={(e) => setReview((r) => ({ ...r, reviewer: e.target.value }))} aria-label="اسم المراجع" />
+                </div>
+                <form
+                  className="comment-box"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addComment();
+                  }}
+                >
+                  <span className="comment-target">{selected ? `على: ${selected.label}` : "تعليق عام (أو حدّد عنصر في الـ 3D)"}</span>
+                  <div className="input-row">
+                    <input value={draftComment} onChange={(e) => setDraftComment(e.target.value)} placeholder="مثلاً: كبّر الشاشة، غيّر لون الكاونتر للأسود…" maxLength={1000} aria-label="التعليق" />
+                    <button className="btn primary" disabled={!draftComment.trim()}>
+                      <Icon name="send" size={14} /> أضف
+                    </button>
+                  </div>
+                </form>
+                {review.comments.length === 0 ? (
+                  <p className="hint">ابعت رابط المراجعة للعميل أو المدير: يقدر يحط تعليقات على أي عنصر ويوافق، ويرجّعلك الرابط بالتعليقات.</p>
+                ) : (
+                  <ul className="comments">
+                    {review.comments.map((c) => (
+                      <li key={c.id} className={c.resolved ? "resolved" : ""}>
+                        <div>
+                          <span className="meta">
+                            {c.author || "مراجع"} · {c.at}
+                            {c.elementLabel ? ` · ${c.elementLabel}` : ""}
+                          </span>
+                          <p>{c.text}</p>
+                        </div>
+                        <div className="comment-actions">
+                          {c.elementId && spec.elements.some((e) => e.id === c.elementId) && (
+                            <button className="icon-btn" title="حدّد العنصر" aria-label="حدّد العنصر" onClick={() => select(c.elementId)}>
+                              <Icon name="move" size={15} />
+                            </button>
+                          )}
+                          <button className="icon-btn" title={c.resolved ? "إعادة فتح" : "تم"} aria-label={c.resolved ? "إعادة فتح" : "تم"} onClick={() => setReview((r) => ({ ...r, comments: r.comments.map((x) => (x.id === c.id ? { ...x, resolved: !x.resolved } : x)) }))}>
+                            <Icon name={c.resolved ? "undo" : "check"} size={15} />
+                          </button>
+                          <button className="icon-btn" title="حذف" aria-label="حذف" onClick={() => setReview((r) => ({ ...r, comments: r.comments.filter((x) => x.id !== c.id) }))}>
+                            <Icon name="trash" size={15} />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="plan-actions">
+                  <button className="btn sm" onClick={share}>
+                    <Icon name="link" size={14} /> انسخ رابط المراجعة
+                  </button>
+                  <button className="btn sm primary" onClick={applyComments} disabled={building || !review.comments.some((c) => !c.resolved)}>
+                    <Icon name="sparkles" size={14} /> طبّق التعليقات المفتوحة وابني تاني
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {tab === "analysis" && (
+              <div className="analysis">
+                <div className="analysis-top">
+                  <div className={`score-ring ${analysis.score >= 85 ? "good" : analysis.score >= 65 ? "mid" : "low"}`} style={{ ["--p" as string]: analysis.score }}>
+                    <b>{analysis.score}</b>
+                    <span>من 100</span>
+                  </div>
+                  <div className="analysis-sum">
+                    <b>{analysis.score >= 85 ? "تصميم جاهز للتنفيذ" : analysis.score >= 65 ? "كويس، ومحتاج لمسات" : "محتاج مراجعة"}</b>
+                    <span>
+                      {analysis.checks.filter((c) => c.level === "error").length} مشاكل · {analysis.checks.filter((c) => c.level === "warn").length} ملاحظات · رؤية الهوية {Math.round(analysis.visibility * 100)}%
+                    </span>
+                    {analysis.checks.some((c) => c.id === "overlap" && c.level === "error") && (
+                      <button className="btn sm primary" onClick={fixOverlaps}>
+                        <Icon name="sparkles" size={14} /> افصل العناصر المتداخلة
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="analysis-grid">
+                  <ul className="checks">
+                    {analysis.checks.map((c) => (
+                      <li key={c.id} className={`check-item ${c.level}`}>
+                        <span className="dot" aria-hidden="true">{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "×"}</span>
+                        <div>
+                          <b>{c.title}</b>
+                          <span>{c.detail}</span>
+                          {c.elementIds?.length ? (
+                            <button className="link-btn" onClick={() => select(c.elementIds![0])}>
+                              حدّد العنصر
+                            </button>
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="heat">
+                    <div className="heat-head">
+                      <b>رؤية اسم الشركة من الممر</b>
+                      <span className="legend">
+                        <i style={{ background: "#f1d4d1" }} /> مش باين <i style={{ background: "rgba(10,10,10,.35)" }} /> باين <i style={{ background: "#0a0a0a" }} /> باين من كذا مكان
+                      </span>
+                    </div>
+                    <div className="heat-svg" dangerouslySetInnerHTML={{ __html: heatSvg }} />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === "variants" && (
+              <div>
+                <div className="variants-head">
+                  <p>نفس الهوية والمقاسات بـ 3 مستويات تكلفة، قارن واختار اللي يناسبك وافتحه في الـ 3D.</p>
+                  <button className="btn sm primary" onClick={buildVariants} disabled={variantsBusy || building}>
+                    <Icon name={variantsBusy ? "refresh" : "compare"} size={14} className={variantsBusy ? "spin" : undefined} /> {variantsBusy ? "جاري التصميم…" : variants.length ? "إعادة التصميم" : "صمّم 3 بدائل"}
+                  </button>
+                </div>
+                {variants.length === 0 ? (
+                  <div className="empty-side">
+                    <Icon name="compare" size={26} />
+                    <p>اضغط «صمّم 3 بدائل» وهنبني تصميم اقتصادي ومتوازن وفاخر بالتوازي للمقارنة.</p>
+                  </div>
+                ) : (
+                  <div className="variants">
+                    {variants.map((v) => {
+                      const r = v.result;
+                      const base = variants.find((x) => x.tier === "balanced")?.result?.spec.cost.total;
+                      const isCurrent = !!r && r.spec === result.spec;
+                      return (
+                        <div key={v.tier} className={`variant ${isCurrent ? "current" : ""}`}>
+                          {r ? (
+                            <div className="variant-thumb" dangerouslySetInnerHTML={{ __html: fit(floorPlanSvg(r.spec)).replace(/<text[^>]*font-size="22"[^>]*>[\s\S]*?<\/text>/, "") }} />
+                          ) : (
+                            <div className="variant-thumb loading">
+                              {v.status === "loading" ? <div className="skeleton" /> : <Icon name="x" size={22} />}
+                              <span>{v.status === "loading" ? v.log ?? "جاري التصميم…" : v.error}</span>
+                            </div>
+                          )}
+                          <div className="variant-body">
+                            <div className="variant-title">
+                              <b>{TIER_INFO[v.tier].label}</b>
+                              <span className="delta">{TIER_INFO[v.tier].desc}</span>
+                            </div>
+                            {r && (
+                              <>
+                                <div className="variant-price">{formatMoney(r.spec.cost.total, r.spec.cost.currency)}</div>
+                                {base && v.tier !== "balanced" && (
+                                  <span className="delta" dir="ltr">
+                                    {r.spec.cost.total >= base ? "+" : "−"}
+                                    {Math.abs(Math.round(((r.spec.cost.total - base) / base) * 100))}% vs balanced
+                                  </span>
+                                )}
+                                <div className="variant-meta">
+                                  <span>{r.spec.elements.length} عنصر</span>
+                                  <span>{r.spec.timelineDays} يوم</span>
+                                  <span>{r.source === "ai" ? r.model : "محلي"}</span>
+                                  {v.input.features.includes("raised_floor") && <span>أرضية مرفوعة</span>}
+                                  {v.input.features.includes("hanging_sign") && <span>يافطة معلقة</span>}
+                                </div>
+                                <p className="variant-concept">{r.spec.conceptSummary}</p>
+                                <button className={`btn sm ${isCurrent ? "" : "primary"}`} onClick={() => openVariant(v)} disabled={isCurrent}>
+                                  {isCurrent ? (
+                                    <>
+                                      <Icon name="check" size={14} /> معروض الآن
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Icon name="cube" size={14} /> افتحه في الـ 3D
+                                    </>
+                                  )}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {tab === "files" && (
               <div>
@@ -639,6 +1084,19 @@ export default function Studio() {
                   ))}
                 </div>
                 {exporting && <div className="progress-line">{exporting}…</div>}
+                <h4>ملف العرض للعميل · 6 صفحات A4</h4>
+                <div className="downloads">
+                  <button className="dl" onClick={() => openProposal("ar")}>
+                    <Icon name="presentation" size={20} />
+                    <b>ملف العرض بالعربي</b>
+                    <span>غلاف، فكرة، مخطط، واجهات، تكلفة، جدول زمني · اطبعه PDF</span>
+                  </button>
+                  <button className="dl" onClick={() => openProposal("en")}>
+                    <Icon name="presentation" size={20} />
+                    <b>Proposal (English)</b>
+                    <span>نفس الملف بواجهة إنجليزي</span>
+                  </button>
+                </div>
                 <h4>ملفات الطباعة · بالمقاس الحقيقي + نزف 30 مم</h4>
                 <div className="prints">
                   {prints.map((p) => (
@@ -694,12 +1152,12 @@ export default function Studio() {
                     file
                       .text()
                       .then((t) => {
-                        const j = JSON.parse(t);
-                        const inp = BoothInputSchema.parse(j.input);
-                        if (!j.result?.spec?.elements) throw new Error("ملف غير صالح");
-                        setInput(inp);
-                        setResultInput(inp);
-                        setResult({ warnings: [], research: [], source: "rules", ...j.result });
+                        const p = safeProject(JSON.parse(t));
+                        if (!p) throw new Error("ملف غير صالح");
+                        setPast((x) => [...x.slice(-49), result.spec]);
+                        setInput(p.input);
+                        setResultInput(p.input);
+                        setResult(p.result);
                         notify("تم استيراد المشروع");
                       })
                       .catch((err) => notify("تعذّر الاستيراد: " + (err instanceof Error ? err.message : err)));
@@ -722,7 +1180,15 @@ export default function Studio() {
           </div>
           <div className="side-body">
             {sideTab === "brief" ? (
-              <BriefPanel value={input} onChange={setInput} logo={logo} onLogo={setLogo} flash={flash} />
+              <BriefPanel value={input} onChange={setInput} logo={logo} onLogo={(v) => (v === null || isSafeImageDataUrl(v)) && setLogo(v)} flash={flash} onImportBrand={(u) => importBrand(u).then(Boolean)}
+                onTemplate={(patch, label) => {
+                  // القالب بيغيّر المساحة والمكونات والأسلوب، واسم الشركة والشعار يفضلوا زي ما هم
+                  setInput((cur) => ({ ...cur, ...patch }));
+                  setFlash(new Set(Object.keys(patch)));
+                  window.setTimeout(() => setFlash(new Set()), 2200);
+                  notify(`تم تطبيق قالب «${label}» — عدّل اللي محتاجه ودوس ابني`);
+                }}
+              />
             ) : selected ? (
               <Inspector
                 element={selected}
@@ -732,20 +1198,36 @@ export default function Studio() {
                 onClose={() => select(null)}
               />
             ) : (
-              <div className="empty-side">
-                <Icon name="move" size={26} />
-                <p>اضغط على أي عنصر في التصميم الثلاثي عشان تعدّل مقاسه ومكانه ولونه وخامته.</p>
+              <div className="library">
+                <div className="empty-side compact">
+                  <Icon name="move" size={22} />
+                  <p>اضغط على أي عنصر في الـ 3D عشان تعدّله، وبعد ما يتحدد اسحبه لمكانه.</p>
+                </div>
+                <h4>إضافة عنصر</h4>
+                <div className="lib-grid">
+                  {LIBRARY.map((it) => (
+                    <button key={it.type} onClick={() => addElement(it)} title={`إضافة ${it.label}`}>
+                      <span aria-hidden="true">{it.icon}</span>
+                      {it.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
           <div className="side-foot">
-            <button className="btn primary block" onClick={build} disabled={building}>
+            <button className="btn primary block" onClick={() => build()} disabled={building}>
               <Icon name="sparkles" /> {building ? "جاري البناء…" : "ابني البوث بالذكاء الاصطناعي"}
+            </button>
+            <button className="btn ghost block side-variants" onClick={buildVariants} disabled={variantsBusy || building}>
+              <Icon name="compare" /> {variantsBusy ? "جاري تصميم البدائل…" : "أو صمّم 3 بدائل للمقارنة"}
             </button>
           </div>
         </aside>
       </div>
 
+      <Tour onStep={onTourStep} />
+      {arOpen && <ArDialog open={arOpen} onClose={() => setArOpen(false)} getBooth={() => viewer.current?.getBooth() ?? null} onShareLink={share} />}
       <SettingsDialog open={settingsOpen} value={settings} serverKeys={serverKeys} onClose={() => setSettingsOpen(false)} onSave={saveSettings} />
       {toast && <div className="toast">{toast}</div>}
     </div>

@@ -1,5 +1,6 @@
 import type { BoothElement, BoothSpec } from "../schema";
 import { wallTextAnchor } from "../textAnchor";
+import { isSafeImageDataUrl } from "../safeImage";
 
 /* ------------------------------------------------------------------ */
 /*  DXF (R12 ASCII) — مخطط أرضي + قطع ألواح التصنيع، الوحدة: مم          */
@@ -228,13 +229,13 @@ function graphicSvg(opts: {
     body += `<polygon points="0,${TH} ${B + w * 0.28},${TH} ${B + w * 0.12},0 0,0" fill="${primary}" opacity="0.9"/>`;
     body += `<polygon points="${B + w * 0.28},${TH} ${B + w * 0.31},${TH} ${B + w * 0.15},0 ${B + w * 0.12},0" fill="${accent}" opacity="0.9"/>`;
   }
-  if (logo) {
+  if (logo && isSafeImageDataUrl(logo)) {
     if (variant === "band") {
       const lh = h * 0.7;
-      body += `<image href="${logo}" x="${B + w * 0.04}" y="${B + (h - lh) / 2}" height="${lh}" width="${lh * 3}" preserveAspectRatio="xMinYMid meet"/>`;
+      body += `<image href="${esc(logo)}" x="${B + w * 0.04}" y="${B + (h - lh) / 2}" height="${lh}" width="${lh * 3}" preserveAspectRatio="xMinYMid meet"/>`;
     } else {
       const lh = Math.min(h * 0.32, w * 0.25);
-      body += `<image href="${logo}" x="${cx - w * 0.25}" y="${ty - lh * 0.55}" width="${w * 0.5}" height="${lh}" preserveAspectRatio="xMidYMid meet"/>`;
+      body += `<image href="${esc(logo)}" x="${cx - w * 0.25}" y="${ty - lh * 0.55}" width="${w * 0.5}" height="${lh}" preserveAspectRatio="xMidYMid meet"/>`;
       ty = ty + lh * 0.6;
     }
   }

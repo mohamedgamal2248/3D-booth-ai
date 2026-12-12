@@ -31,6 +31,11 @@ export const SYSTEM_PROMPT = `أنت مصمم بوثات معارض (Exhibition 
 - لا تضف إيجار المساحة إلا لو المستخدم طلبه.
 - لو فيه ميزانية، حاول تلتزم بيها واذكر في assumptions لو التصميم أعلى منها.
 
+مستوى التصميم (tier):
+- economy: أقل تكلفة ممكنة: MDF مدهون، موكيت، أثاث بالإيجار، بدون أرضية مرفوعة أو عناصر معلقة إلا لو مطلوبة صراحة.
+- balanced: توازن بين التأثير والتكلفة.
+- premium: تشطيبات فاخرة (قشرة خشب، قماش مشدود بإضاءة خلفية، باركيه، أرضية مرفوعة، إضاءة مركّزة، يافطة معلقة لو الارتفاع يسمح).
+
 اكتب كل النصوص الوصفية (label, conceptSummary, notes, assumptions, fabricationNotes, item, specification) بالعربي.`;
 
 export function buildUserPrompt(input: BoothInput, baseline: BoothSpec): string {

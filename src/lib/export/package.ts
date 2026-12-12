@@ -1,3 +1,5 @@
+import { ELEVATION_SIDES, elevationSvg, elevationsDxf } from "./elevations";
+import { proposalHtml } from "./proposal";
 import JSZip from "jszip";
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
@@ -81,6 +83,8 @@ export async function buildProjectZip(ctx: ExportContext, onProgress?: (m: strin
   root.file("fabrication/floor-plan.svg", floorPlanSvg(spec));
   root.file("fabrication/cut-list.csv", cutListCsv(pieces));
   root.file("fabrication/cut-list-panels.dxf", cutListDxf(pieces));
+  root.file("fabrication/elevations.dxf", elevationsDxf(spec));
+  for (const side of ELEVATION_SIDES) root.file(`fabrication/elevation-${side}.svg`, elevationSvg(spec, side));
 
   onProgress?.("ملفات الطباعة…");
   const prints = printFiles(spec, { companyName: input.companyName, tagline: input.tagline, logoDataUrl: ctx.logoDataUrl });
@@ -91,6 +95,8 @@ export async function buildProjectZip(ctx: ExportContext, onProgress?: (m: strin
   for (const s of ctx.snapshots) root.file(`renders/${s.name}.png`, dataUrlToBytes(s.dataUrl));
   root.file("cost/bom.csv", bomCsv(spec));
   root.file("cost/cost-summary.html", reportHtml(spec, input, result, ctx.snapshots));
+  root.file("proposal/proposal-ar.html", proposalHtml({ spec, input, result, images: ctx.snapshots, logo: ctx.logoDataUrl, lang: "ar" }));
+  root.file("proposal/proposal-en.html", proposalHtml({ spec, input, result, images: ctx.snapshots, logo: ctx.logoDataUrl, lang: "en" }));
 
   root.file(
     "README.md",
@@ -108,9 +114,10 @@ ${spec.conceptSummary}
 | \`project/\` | \`booth-project.json\` (يمكن استيراده في الموقع لاستكمال التعديل)، \`elements.csv\` (كل العناصر بالإحداثيات والمقاسات) |
 | \`3d/\` | \`booth.glb\` (Blender / SketchUp / عارض ويب)، \`booth.obj\`، \`booth_full-scale_mm.stl\` |
 | \`3d-print/\` | \`booth_scale-1-50_mm.stl\` ماكيت بمقياس 1:50 للطابعة ثلاثية الأبعاد |
-| \`fabrication/\` | \`floor-plan.dxf\` (AutoCAD، بالمليمتر)، \`floor-plan.svg\`، \`cut-list.csv\` و \`cut-list-panels.dxf\` (ألواح 1220×2440) |
+| \`fabrication/\` | \`floor-plan.dxf\` (AutoCAD، بالمليمتر)، \`floor-plan.svg\`، \`elevations.dxf\` و \`elevation-*.svg\` (4 واجهات بالأبعاد)، \`cut-list.csv\` و \`cut-list-panels.dxf\` (ألواح 1220×2440) |
 | \`print/\` | ملفات جرافيك SVG بالمقاس الحقيقي بالمليمتر + نزف ${30} مم وعلامات قص |
 | \`renders/\` | صور المناظير |
+| \`proposal/\` | ملف عرض للعميل 6 صفحات A4 (عربي وإنجليزي)، افتحه في المتصفح واطبعه PDF |
 | \`cost/\` | \`bom.csv\` قائمة المكونات والتكلفة، \`cost-summary.html\` تقرير قابل للطباعة PDF |
 
 > نظام الإحداثيات: المتر، الأصل في منتصف الأرضية، +Z ناحية ممر الزوار.
@@ -122,13 +129,5 @@ ${spec.conceptSummary}
   return zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
 }
 
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
+export { downloadBlob } from "../download";
+

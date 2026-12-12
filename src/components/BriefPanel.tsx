@@ -1,6 +1,9 @@
 "use client";
 
-import { FEATURES, STYLES, type BoothInput } from "@/lib/schema";
+import { useState } from "react";
+import { FEATURES, STYLES, TIERS, type BoothInput } from "@/lib/schema";
+import { TIER_INFO } from "@/lib/variants";
+import { TEMPLATES } from "@/lib/templates";
 import { Icon } from "./Icon";
 
 export const FEATURE_LABELS: Record<(typeof FEATURES)[number], string> = {
@@ -40,9 +43,13 @@ interface Props {
   logo: string | null;
   onLogo: (dataUrl: string | null) => void;
   flash: Set<string>;
+  onImportBrand: (url: string) => Promise<boolean>;
+  onTemplate: (patch: Partial<BoothInput>, label: string) => void;
 }
 
-export function BriefPanel({ value: v, onChange, logo, onLogo, flash }: Props) {
+export function BriefPanel({ value: v, onChange, logo, onLogo, flash, onImportBrand, onTemplate }: Props) {
+  const [site, setSite] = useState("");
+  const [importing, setImporting] = useState(false);
   const set = <K extends keyof BoothInput>(k: K, val: BoothInput[K]) => onChange({ ...v, [k]: val });
   const num = (s: string, d: number) => (Number.isFinite(parseFloat(s)) ? parseFloat(s) : d);
   const f = (k: string) => (flash.has(k) ? "flash" : "");
@@ -50,8 +57,37 @@ export function BriefPanel({ value: v, onChange, logo, onLogo, flash }: Props) {
 
   return (
     <div className="brief">
+      <section className="templates">
+        <h4>ابدأ من قالب</h4>
+        <div className="tpl-row">
+          {TEMPLATES.map((t) => (
+            <button key={t.id} onClick={() => onTemplate(t.patch, t.label)} title={t.desc}>
+              <b>{t.label}</b>
+              <span>{t.desc}</span>
+            </button>
+          ))}
+        </div>
+      </section>
       <section>
         <h4>الشركة</h4>
+        <form
+          className="import-site"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!site.trim() || importing) return;
+            setImporting(true);
+            const ok = await onImportBrand(site.trim());
+            setImporting(false);
+            if (ok) setSite("");
+          }}
+        >
+          <Icon name="link" size={16} />
+          <input dir="ltr" value={site} onChange={(e) => setSite(e.target.value)} placeholder="company.com" aria-label="رابط موقع الشركة" inputMode="url" />
+          <button className="btn sm primary" disabled={!site.trim() || importing}>
+            {importing ? <Icon name="refresh" className="spin" size={14} /> : <Icon name="sparkles" size={14} />} {importing ? "جاري…" : "استيراد الهوية"}
+          </button>
+        </form>
+        <p className="hint import-hint">حط رابط موقع شركتك ونسحب الاسم والشعار والألوان واللوجو تلقائياً.</p>
         <label className={`field ${f("companyName")}`} htmlFor="b-name">
           <span>اسم الشركة</span>
           <input id="b-name" value={v.companyName} onChange={(e) => set("companyName", e.target.value)} />
@@ -125,6 +161,14 @@ export function BriefPanel({ value: v, onChange, logo, onLogo, flash }: Props) {
                 <path d={t.open} stroke="var(--bg-elev)" strokeWidth="3" />
               </svg>
               <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className={`tier-row ${f("tier")}`}>
+          {TIERS.map((t) => (
+            <button key={t} className={v.tier === t ? "on" : ""} onClick={() => set("tier", t)} title={TIER_INFO[t].desc}>
+              <b>{TIER_INFO[t].label}</b>
+              <span>{"$".repeat(TIERS.indexOf(t) + 1)}</span>
             </button>
           ))}
         </div>

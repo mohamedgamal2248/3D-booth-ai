@@ -237,11 +237,21 @@ export function estimateCost(
 }
 
 /** يعيد حساب الإجماليات من البنود (لضمان تطابق أرقام الـ AI) */
+/** رقم محدود: أي NaN/Infinity/سالب يتحول لقيمة آمنة */
+const fin = (v: unknown, lo: number, hi: number, d = 0) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+
 export function finalizeCost(cost: BoothSpec["cost"]): BoothSpec["cost"] {
-  const items = cost.items.map((i) => ({ ...i, quantity: r2(i.quantity), unitPrice: r2(i.unitPrice), total: r2(i.quantity * i.unitPrice) }));
+  const items = cost.items.slice(0, 200).map((i) => {
+    const quantity = r2(fin(i.quantity, 0, 1e5));
+    const unitPrice = r2(fin(i.unitPrice, 0, 1e9));
+    return { ...i, quantity, unitPrice, total: r2(quantity * unitPrice) };
+  });
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));
-  const withCont = subtotal * (1 + cost.contingencyPercent / 100);
-  const total = r2(withCont * (1 + cost.taxPercent / 100));
+  const contingencyPercent = fin(cost.contingencyPercent, 0, 100, 10);
+  const taxPercent = fin(cost.taxPercent, 0, 100, 0);
+  cost = { ...cost, contingencyPercent, taxPercent, assumptions: (cost.assumptions ?? []).slice(0, 30) };
+  const withCont = subtotal * (1 + contingencyPercent / 100);
+  const total = r2(withCont * (1 + taxPercent / 100));
   return { ...cost, items, subtotal, total };
 }
 
