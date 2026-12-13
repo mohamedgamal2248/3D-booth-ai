@@ -521,4 +521,4 @@ html[lang="en"] .tabs button, html[lang="en"] .seg button { letter-spacing: -0.0
 /* التبويبات ما تتضغطش (كانت بتتداخل في الإنجليزي) */
 .tabs button { flex: 0 0 auto; }
 /* تلميح العارض: الإنجليزي أطول، نخفيه بدري عشان ما يغطيش أزرار العارض */
-@media (max-width: 1560px) { html[lang="en"] .vt-hint:not(.walk-hint) { display: none; } }
+@media (max-width: 1560px) { .vt-hint:not(.walk-hint) { display: none; } }

@@ -101,7 +101,10 @@ export function localChat(turns: ChatTurn[], brief: BoothInput, lang: Lang = "ar
   else if (/جزيرة|island|4 جهات|اربع جهات/i.test(text)) patch.boothType = "island";
   else if (/ركني|ركنة|corner|جهتين/i.test(text)) patch.boothType = "corner";
   else if (/داخلي|inline|جهة واحدة/i.test(text)) patch.boothType = "inline";
-  if (patch.boothType) understood.push(L(`نوع البوث ${patch.boothType}`, `${patch.boothType} booth`));
+  if (patch.boothType) {
+    const TYPE_AR = { inline: "داخلي", corner: "ركني", peninsula: "شبه جزيرة", island: "جزيرة" } as const;
+    understood.push(L(`نوع البوث ${TYPE_AR[patch.boothType]}`, `${patch.boothType} booth`));
+  }
 
   const styles: [RegExp, BoothInput["style"]][] = [
     [/فاخر|luxury|فخم/i, "luxury"],
@@ -128,7 +131,7 @@ export function localChat(turns: ChatTurn[], brief: BoothInput, lang: Lang = "ar
   const feats = FEATURE_WORDS.filter(([re]) => re.test(text)).map(([, f]) => f);
   if (feats.length) {
     patch.features = [...new Set([...brief.features, ...feats])];
-    understood.push(L(`المكونات: ${feats.length}`, `${feats.length} feature(s)`));
+    understood.push(L(`المكونات: ${feats.length}`, `${feats.length} ${feats.length === 1 ? "feature" : "features"}`));
   }
   const scr = text.match(/(\d+)\s*(?:شاش|screens?)/i);
   if (scr) patch.screensCount = Math.min(8, parseInt(scr[1]));
