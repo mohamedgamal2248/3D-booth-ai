@@ -9,13 +9,18 @@ import { Icon } from "@/components/Icon";
 import { Inspector } from "@/components/Inspector";
 const ArDialog = dynamic(() => import("@/components/ArDialog").then((m) => m.ArDialog), { ssr: false });
 import { Tour } from "@/components/Tour";
+import { EventPanel } from "@/components/EventPanel";
+import { VariantCompare } from "@/components/VariantCompare";
+import { defaultEventPlan, safeEventPlan, type EventPlan } from "@/lib/event";
+import { qrMatrix, touchpointTarget } from "@/lib/qr";
+import { RENTALS, rentalLabel, type RentalItem } from "@/lib/rentals";
 import { useLang } from "@/components/LangProvider";
 import { localeOf, type Lang } from "@/lib/i18n";
 import type { RenderMood } from "@/lib/ai/image";
 import { DEFAULT_SETTINGS, SettingsDialog, providerLabel, providerPayload, type AiSettings } from "@/components/SettingsDialog";
 import type { BoothViewerHandle } from "@/components/BoothViewer";
 import type { AiProvider } from "@/lib/ai/types";
-import { estimateCost } from "@/lib/cost";
+import { estimateCost, usdToLocal } from "@/lib/cost";
 import { floorPlanDxf, floorPlanSvg, printFiles } from "@/lib/export/drawings";
 import { ELEVATION_LABELS, ELEVATION_SIDES, elevationSvg, elevationsDxf } from "@/lib/export/elevations";
 import { proposalHtml, type ProposalLang } from "@/lib/export/proposal";
@@ -100,7 +105,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const timeLabel = (lang: Lang) => new Date().toLocaleTimeString(localeOf(lang), { hour: "2-digit", minute: "2-digit" });
 
-type BottomTab = "cost" | "renders" | "review" | "analysis" | "variants" | "elements" | "plan" | "files" | "versions";
+type BottomTab = "cost" | "renders" | "event" | "review" | "analysis" | "variants" | "elements" | "plan" | "files" | "versions";
 
 interface Variant {
   tier: Tier;
@@ -157,6 +162,7 @@ export default function Studio() {
   const [review, setReview] = useState<Review>(EMPTY_REVIEW);
   const [draftComment, setDraftComment] = useState("");
   const [tourPane, setTourPane] = useState<Pane | null>(null);
+  const [eventPlan, setEventPlan] = useState<EventPlan>(() => defaultEventPlan("ar"));
   const onTourStep = useCallback((p: Pane | null) => {
     setTourPane(p);
     if (p) setPane(p);
@@ -221,6 +227,7 @@ export default function Studio() {
           );
           setReview(safeReview(saved.review));
           if (isSafeImageDataUrl(saved.logo)) setLogo(saved.logo);
+          if (saved.event) setEventPlan(safeEventPlan(saved.event));
         }
       } catch {}
       setLoaded(true);
@@ -240,6 +247,7 @@ export default function Studio() {
           versions: versions.slice(0, 6),
           logo: logo && logo.length < 400_000 ? logo : null,
           review,
+          event: eventPlan,
         };
         localStorage.setItem(LS_PROJECT, JSON.stringify(data));
       } catch {
@@ -247,7 +255,7 @@ export default function Studio() {
       }
     }, 600);
     return () => window.clearTimeout(t);
-  }, [loaded, input, resultInput, result, messages, versions, logo, review]);
+  }, [loaded, input, resultInput, result, messages, versions, logo, review, eventPlan]);
 
   useEffect(() => {
     if (!logo) return setLogoImg(null);
@@ -256,7 +264,26 @@ export default function Studio() {
     img.src = logo;
   }, [logo]);
 
-  const brand: BrandAssets = useMemo(() => ({ companyName: resultInput.companyName, tagline: resultInput.tagline, logo: logoImg }), [resultInput.companyName, resultInput.tagline, logoImg]);
+  // أسماء نقاط الـ QR الافتراضية بلغة الواجهة (لحد ما المستخدم يعدّلها)
+  useEffect(() => {
+    setEventPlan((p) => (p.touchpoints.length === 2 && p.touchpoints.every((x) => !x.value && [...defaultEventPlan("ar").touchpoints, ...defaultEventPlan("en").touchpoints].some((d) => d.label === x.label && d.kind === x.kind)) && p.touchpoints.map((x) => x.id).join() === "lead,site" ? { ...p, touchpoints: defaultEventPlan(lang).touchpoints } : p));
+  }, [lang, loaded]);
+
+  // أكواد QR على الكاونتر والتوتم في الـ 3D (أول نقطة صالحة لكل مكان)
+  const [qrCounter, qrTotem] = useMemo(() => {
+    if (!eventPlan.showQrOnBooth) return [null, null];
+    const ctx = { companyName: resultInput.companyName, eventName: resultInput.eventName, lang };
+    const pick = (place: "counter" | "totem") => {
+      for (const tp of eventPlan.touchpoints) {
+        if (tp.place !== place) continue;
+        const target = touchpointTarget(tp, ctx);
+        if (target) return qrMatrix(target);
+      }
+      return null;
+    };
+    return [pick("counter"), pick("totem")];
+  }, [eventPlan.showQrOnBooth, eventPlan.touchpoints, resultInput.companyName, resultInput.eventName, lang]);
+  const brand: BrandAssets = useMemo(() => ({ companyName: resultInput.companyName, tagline: resultInput.tagline, logo: logoImg, qrCounter, qrTotem }), [resultInput.companyName, resultInput.tagline, logoImg, qrCounter, qrTotem]);
 
   const saveSettings = (s: AiSettings) => {
     setSettings(s);
@@ -361,6 +388,15 @@ export default function Studio() {
     setSideTab("element");
     notify(t(`اتضاف ${item.label} — اسحبه في الـ 3D لمكانه`, `${item.label} added — drag it into place in 3D`));
   };
+  const addRental = (r: RentalItem) => {
+    const label = rentalLabel(r, lang);
+    const proto = { ...r.make(spec), label, notes: t("إيجار من الكتالوج", "Catalogue rental"), id: `rent_${r.key}_${uid()}`, x: 0, z: 0 } as BoothElement;
+    const el = { ...proto, ...findFreeSpot(spec, proto) };
+    commitSpec({ ...spec, elements: [...spec.elements, el] });
+    setSelectedId(el.id);
+    setSideTab("element");
+    notify(t(`اتضاف ${label} (إيجار) — اسحبه في الـ 3D لمكانه`, `${label} (rental) added — drag it into place in 3D`));
+  };
   const fixOverlaps = () => {
     const f = autoFixOverlaps(spec, lang);
     if (!f.moved.length) return notify(t("مفيش تداخل يتصلّح تلقائياً", "No overlaps to fix automatically"));
@@ -430,7 +466,7 @@ export default function Studio() {
   });
 
   /* ---------------- الشات ---------------- */
-  async function sendChat(text: string, images: string[]) {
+  async function sendChat(text: string, images: string[]): Promise<BoothInput | null> {
     touched.current = true;
     const userMsg: UiMessage = { id: uid(), role: "user", text, images };
     const next = [...messages, userMsg];
@@ -478,11 +514,33 @@ export default function Studio() {
       // أول صورة مع لوجو → استخدمها كلوجو لو مفيش
       if (images.length && !logo && /لوجو|شعار|logo/i.test(text) && isSafeImageDataUrl(images[0])) setLogo(images[0]);
       setMessages((m) => [...m, { id: uid(), role: "assistant", text: j.reply, changed: j.changed }]);
+      return j.changed?.length ? { ...j.brief, lang } : null;
     } catch (e) {
       setMessages((m) => [...m, { id: uid(), role: "assistant", text: `${t("حصلت مشكلة", "Something went wrong")}: ${e instanceof Error ? e.message : e}`, error: true }]);
+      return null;
     } finally {
       setChatBusy(false);
     }
+  }
+
+  /** اسكتش أو صورة بوث قديم → المساعد يستخرج البيانات → بناء تلقائي */
+  const hasAi = settings.provider === "auto" ? Object.values(serverKeys).some(Boolean) : settings.provider !== "rules";
+  async function sketchToBooth(img: string) {
+    if (!hasAi) {
+      notify(t("تحويل الاسكتش محتاج موديل ذكاء اصطناعي يشوف الصور: ضيف مفتاح من الإعدادات", "Sketch conversion needs an AI model that can see images — add a key in Settings"));
+      setSettingsOpen(true);
+      return;
+    }
+    setPane("chat");
+    const brief = await sendChat(
+      t(
+        "ده اسكتش أو صورة لبوث. استخرج منه المقاسات ونوع البوث والمكونات والألوان والأسلوب وتوزيع العناصر، وحدّث البيانات عشان أبنيه.",
+        "This is a sketch or photo of a booth. Extract the size, booth type, components, colors, style and layout, and update the brief so I can build it.",
+      ),
+      [img],
+    );
+    if (brief) build(brief);
+    else notify(t("ما قدرتش أستخرج بيانات كفاية من الصورة؛ كمّل بالكلام في الشات", "Couldn't extract enough from the image — continue in the chat"));
   }
 
   /* ---------------- البناء ---------------- */
@@ -750,6 +808,10 @@ export default function Studio() {
   const fit = (svg: string) => svg.replace(/<\?xml[^>]*\?>\s*/, "").replace(/<svg ([^>]*?)width="[\d.]+" height="[\d.]+"/, '<svg $1width="100%"');
 
   const analysis = useMemo(() => analyzeDesign(spec, resultInput, lang), [spec, resultInput, lang]);
+  const compareCols = useMemo(
+    () => variants.flatMap((v) => (v.result ? [{ key: v.tier, label: tiers[v.tier].label, spec: v.result.spec, input: v.input }] : [])),
+    [variants, tiers],
+  );
   const heatSvg = useMemo(() => (tab === "analysis" ? heatmapSvg(spec, analysis, lang) : ""), [tab, spec, analysis, lang]);
   const modelLabel = providerLabel(settings, serverKeys, lang);
   const area = r2(spec.footprint.width * spec.footprint.depth);
@@ -840,6 +902,7 @@ export default function Studio() {
             modelLabel={modelLabel}
             canBuild={!building}
             onSend={sendChat}
+            onSketch={sketchToBooth}
             onBuild={() => build()}
             onOpenSettings={() => setSettingsOpen(true)}
           />
@@ -899,6 +962,7 @@ export default function Studio() {
                 [
                   ["cost", "coins", t("التكلفة", "Cost")],
                   ["renders", "image", `${t("صور واقعية", "Realistic renders")}${renders.length ? ` (${renders.length})` : ""}`],
+                  ["event", "event", t("خطة المعرض", "Event plan")],
                   ["analysis", "chart", `${t("التحليل", "Analysis")} · ${analysis.score}`],
                   ["review", "comment", `${t("المراجعة", "Review")}${review.comments.filter((c) => !c.resolved).length ? ` (${review.comments.filter((c) => !c.resolved).length})` : ""}`],
                   ["variants", "compare", `${t("البدائل", "Variants")}${variants.length ? ` (${variants.filter((v) => v.status === "done").length}/3)` : ""}`],
@@ -927,6 +991,8 @@ export default function Studio() {
                 <CostSummary spec={spec} budget={resultInput.budget} />
               </>
             )}
+
+            {tab === "event" && <EventPanel plan={eventPlan} onChange={setEventPlan} spec={spec} input={resultInput} fmt={fmt} capacity={analysis.capacity} />}
 
             {tab === "renders" && (
               <div className="renders">
@@ -1179,22 +1245,37 @@ export default function Studio() {
                   </div>
                 </div>
                 <div className="analysis-grid">
-                  <ul className="checks">
-                    {analysis.checks.map((c) => (
-                      <li key={c.id} className={`check-item ${c.level}`}>
-                        <span className="dot" aria-hidden="true">{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "×"}</span>
-                        <div>
-                          <b>{c.title}</b>
-                          <span>{c.detail}</span>
-                          {c.elementIds?.length ? (
-                            <button className="link-btn" onClick={() => select(c.elementIds![0])}>
-                              {t("حدّد العنصر", "Select element")}
-                            </button>
-                          ) : null}
-                        </div>
-                      </li>
+                  <div className="check-groups">
+                    {(
+                      [
+                        ["design", t("تجربة الزائر والهوية", "Visitor experience and brand")],
+                        ["build", t("التنفيذ واللوائح", "Buildability and regulations")],
+                      ] as const
+                    ).map(([g, gl]) => (
+                      <div key={g}>
+                        <h4 className="check-group">{gl}</h4>
+                        <ul className="checks">
+                          {analysis.checks
+                            .filter((c) => (c.group ?? "design") === g)
+                            .map((c) => (
+                              <li key={c.id} className={`check-item ${c.level}`}>
+                                <span className="dot" aria-hidden="true">{c.level === "ok" ? "✓" : c.level === "info" ? "i" : c.level === "warn" ? "!" : "×"}</span>
+                                <div>
+                                  <b>{c.title}</b>
+                                  <span>{c.detail}</span>
+                                  {c.elementIds?.length ? (
+                                    <button className="link-btn" onClick={() => select(c.elementIds![0])}>
+                                      {t("حدّد العنصر", "Select element")}
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </li>
+                            ))}
+                        </ul>
+                      </div>
                     ))}
-                  </ul>
+                    <p className="hint">{t("قواعد عامة شائعة في أدلة العارضين؛ كل معرض له دليله الخاص، فاتأكد من المنظم.", "Common rules from exhibitor manuals — every show has its own, so confirm with the organiser.")}</p>
+                  </div>
                   <div className="heat">
                     <div className="heat-head">
                       <b>{t("رؤية اسم الشركة من الممر", "Company name visibility from the aisle")}</b>
@@ -1284,6 +1365,8 @@ export default function Studio() {
                 )}
               </div>
             )}
+
+            {tab === "variants" && compareCols.length >= 2 && <VariantCompare cols={compareCols} plan={eventPlan} fmt={fmt} />}
 
             {tab === "files" && (
               <div>
@@ -1425,6 +1508,22 @@ export default function Studio() {
                       {it.label}
                     </button>
                   ))}
+                </div>
+                <h4>{t("كتالوج الإيجار", "Rental catalogue")}</h4>
+                <p className="hint">{t("قطع جاهزة بسعر يومي شامل التوصيل، أوفر وأسرع من التصنيع وبصمتها أقل.", "Ready-made pieces at a daily rate incl. delivery — cheaper, faster and lower-carbon than custom builds.")}</p>
+                <div className="rent-grid">
+                  {RENTALS.map((r) => {
+                    const pr = usdToLocal(r.usdPerDay, resultInput);
+                    return (
+                      <button key={r.key} onClick={() => addRental(r)} title={`${t("إضافة", "Add")} ${rentalLabel(r, lang)}`}>
+                        <span aria-hidden="true">{r.icon}</span>
+                        <b>{rentalLabel(r, lang)}</b>
+                        <small dir="ltr">
+                          {fmt(pr.value, pr.currency)} / {t("يوم", "day")}
+                        </small>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -57,10 +57,12 @@ interface Props {
   onSend: (text: string, images: string[]) => void;
   onBuild: () => void;
   onOpenSettings: () => void;
+  /** صورة اسكتش/بوث قديم → المساعد يستخرج البيانات ويبني */
+  onSketch?: (image: string) => void;
 }
 
 /** يصغّر الصورة قبل الإرسال (أقصى بُعد 1280px) */
-async function shrink(file: File): Promise<string> {
+export async function shrink(file: File): Promise<string> {
   const url = await new Promise<string>((res, rej) => {
     const r = new FileReader();
     r.onload = () => res(String(r.result));
@@ -81,13 +83,14 @@ async function shrink(file: File): Promise<string> {
   return c.toDataURL(file.type === "image/png" ? "image/png" : "image/jpeg", 0.88);
 }
 
-export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuild, onOpenSettings }: Props) {
+export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuild, onOpenSettings, onSketch }: Props) {
   const { t, lang } = useLang();
   const [text, setText] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const sketchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
@@ -128,6 +131,15 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
             </div>
             <h4>{t("احكي عن شركتك والبوث", "Tell us about your company and booth")}</h4>
             <p>{t("اكتب بطريقتك أو ابعت اللوجو وصورة مرجعية، والمساعد هيملا كل البيانات تلقائياً.", "Describe it in your own words or send your logo and a reference image — the assistant fills in the brief for you.")}</p>
+            {onSketch && (
+              <button className="sketch-cta" onClick={() => sketchRef.current?.click()} disabled={busy}>
+                <Icon name="pen" size={18} />
+                <span>
+                  <b>{t("حوّل اسكتش أو صورة لبوث", "Turn a sketch or photo into a booth")}</b>
+                  <small>{t("ارسم على ورقة وصوّرها، أو ارفع صورة بوث قديم", "Snap a paper sketch or upload a photo of a past booth")}</small>
+                </span>
+              </button>
+            )}
             <div className="suggestions">
               {SUGGESTIONS[lang].map((s) => (
                 <button key={s} onClick={() => onSend(s, [])}>
@@ -189,6 +201,22 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
           <button className="icon-btn" onClick={() => fileRef.current?.click()} title={t("إرفاق صورة أو لوجو", "Attach an image or logo")} aria-label={t("إرفاق صورة", "Attach image")}>
             <Icon name="clip" size={18} />
           </button>
+          {onSketch && (
+            <button className="icon-btn" onClick={() => sketchRef.current?.click()} disabled={busy} title={t("حوّل اسكتش أو صورة بوث لتصميم", "Turn a sketch or booth photo into a design")} aria-label={t("من اسكتش", "From a sketch")}>
+              <Icon name="pen" size={18} />
+            </button>
+          )}
+          <input
+            ref={sketchRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            hidden
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f && onSketch) onSketch(await shrink(f));
+            }}
+          />
           <input
             ref={fileRef}
             type="file"

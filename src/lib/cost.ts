@@ -1,5 +1,6 @@
 import type { BoothElement, BoothInput, BoothSpec, CostItem } from "./schema";
 import { tr, type Lang } from "./i18n";
+import { rentalLabel, rentalOf } from "./rentals";
 
 /**
  * محرك التكلفة المحلي: أسعار أساسية بالدولار لسوق المعارض (بناء مخصص)،
@@ -127,9 +128,17 @@ function floorPrice(material: string) {
   return BASE.carpetM2;
 }
 
+/** سعر بالدولار → العملة المحلية بنفس معاملات محرك التكلفة */
+export function usdToLocal(usd: number, input: Pick<BoothInput, "country" | "currency">): { value: number; currency: string } {
+  const reg = regionFor(input.country);
+  const currency = input.currency || reg.currency;
+  const fx = currency === reg.currency ? reg.fx : currency === "USD" ? 1 : reg.fx;
+  return { value: r2(usd * reg.factor * fx), currency };
+}
+
 /** يبني قائمة التكلفة (BOM) من عناصر البوث */
 export function estimateCost(
-  elements: BoothElement[],
+  allElements: BoothElement[],
   input: Pick<BoothInput, "width" | "depth" | "country" | "eventDays" | "currency"> & { lang?: Lang },
 ): BoothSpec["cost"] {
   const L = (ar: string, en: string) => tr(input.lang, ar, en);
@@ -157,6 +166,19 @@ export function estimateCost(
     const unitPrice = p(unitPriceUsd);
     items.push({ category, item, specification, quantity: q, unit, unitPrice, total: r2(q * unitPrice), purchaseType, source: L("تقدير محلي (متوسط سوق المعارض)", "Local estimate (exhibition market average)") });
   };
+
+  // قطع كتالوج الإيجار: سعر يومي ثابت بدل التصنيع
+  const rented = new Map<string, { label: string; usd: number; n: number }>();
+  for (const e of allElements) {
+    const r = rentalOf(e);
+    if (!r) continue;
+    const cur = rented.get(r.key) ?? { label: rentalLabel(r, input.lang ?? "ar"), usd: r.usdPerDay, n: 0 };
+    cur.n++;
+    rented.set(r.key, cur);
+  }
+  const elements = allElements.filter((e) => !rentalOf(e));
+  for (const r of rented.values())
+    add("furniture", L(`${r.label} (إيجار من الكتالوج)`, `${r.label} (catalogue rental)`), L(`${r.n} قطعة × ${days} أيام، شامل التوصيل والتركيب`, `${r.n} pc × ${days} days, delivery and setup included`), r.n * days, L("قطعة/يوم", "pc/day"), r.usd, "rent");
 
   const by = (t: BoothElement["type"]) => elements.filter((e) => e.type === t);
 

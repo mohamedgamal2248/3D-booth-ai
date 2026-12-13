@@ -1,9 +1,13 @@
 import * as THREE from "three";
+import { drawQr, type QrMatrix } from "../qr";
 
 export interface BrandAssets {
   companyName: string;
   tagline: string;
   logo?: HTMLImageElement | null;
+  /** كود QR يتطبع على الكاونتر / التوتم (من تبويب المعرض) */
+  qrCounter?: QrMatrix | null;
+  qrTotem?: QrMatrix | null;
 }
 
 const cache = new Map<string, THREE.Texture>();
@@ -27,9 +31,9 @@ export function drawGraphic(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  opts: { bg: string; primary: string; accent: string; text: string; sub?: string; logo?: HTMLImageElement | null; variant?: "wall" | "band" | "panel"; anchor?: { cx: number; cy: number; maxW: number } },
+  opts: { bg: string; primary: string; accent: string; text: string; sub?: string; logo?: HTMLImageElement | null; variant?: "wall" | "band" | "panel"; anchor?: { cx: number; cy: number; maxW: number }; qr?: QrMatrix | null },
 ) {
-  const { bg, primary, accent, text, sub, logo, variant = "wall", anchor } = opts;
+  const { bg, primary, accent, text, sub, logo, variant = "wall", anchor, qr } = opts;
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
   if (variant === "wall") {
@@ -59,7 +63,8 @@ export function drawGraphic(
     ctx.fillRect(0, 0, w, h);
   }
   const fg = variant === "panel" ? contrastText(primary) : contrastText(bg);
-  const cx = variant === "wall" ? w * (anchor?.cx ?? 0.62) : w / 2;
+  const qrBand = !!qr && variant === "band";
+  const cx = variant === "wall" ? w * (anchor?.cx ?? 0.62) : qrBand ? (w - h) / 2 : w / 2;
   let y = variant === "wall" && anchor ? h * anchor.cy : h / 2;
   if (logo && logo.width > 0) {
     const maxH = variant === "band" ? h * 0.7 : Math.min(h * 0.32, w * 0.25);
@@ -77,7 +82,7 @@ export function drawGraphic(
   ctx.fillStyle = fg;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const maxW = variant === "wall" ? w * (anchor?.maxW ?? 0.6) : w * 0.88;
+  const maxW = variant === "wall" ? w * (anchor?.maxW ?? 0.6) : qrBand ? Math.max(w * 0.3, (w - h * 1.1) * 0.86) : w * 0.88;
   let size = variant === "band" ? h * 0.5 : Math.min(h * 0.14, w * 0.12);
   ctx.font = `800 ${size}px "Segoe UI", Tahoma, Arial, sans-serif`;
   while (ctx.measureText(text).width > maxW && size > 8) {
@@ -98,6 +103,15 @@ export function drawGraphic(
     ctx.fillStyle = accent;
     ctx.fillRect(cx - size * 0.8, y + size * 0.5, size * 1.6, Math.max(2, size * 0.05));
   }
+  if (qr) {
+    if (variant === "band") {
+      const q = h * 0.78;
+      drawQr(ctx, qr, w - q - h * 0.11, (h - q) / 2, q);
+    } else {
+      const q = Math.min(w * 0.62, h * 0.24);
+      drawQr(ctx, qr, (w - q) / 2, h - q - h * 0.05, q);
+    }
+  }
 }
 
 export function graphicTexture(
@@ -106,7 +120,7 @@ export function graphicTexture(
   heightM: number,
   opts: Parameters<typeof drawGraphic>[3],
 ): THREE.Texture {
-  const k = `${key}|${widthM}|${heightM}|${JSON.stringify({ ...opts, logo: opts.logo ? opts.logo.src.length : 0 })}`;
+  const k = `${key}|${widthM}|${heightM}|${JSON.stringify({ ...opts, logo: opts.logo ? opts.logo.src.length : 0, qr: opts.qr ? opts.qr.rows.map((r) => r.map((b) => (b ? 1 : 0)).join("")).join("") : 0 })}`;
   const hit = cache.get(k);
   if (hit) return hit;
   const ppm = 256; // بكسل لكل متر

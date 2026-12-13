@@ -40,6 +40,12 @@ const PATHS: Record<string, string> = {
   move: "M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20",
   link: "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
   menu: "M3 6h18M3 12h18M3 18h18",
+  qr: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM6 6h1v1H6zM17 6h1v1h-1zM6 17h1v1H6zM14 14h3v3h-3zM18 18h3v3h-3zM14 20h1M20 14h1",
+  leaf: "M5 21c0-9 5-15 16-16-1 11-7 16-16 16zM5 21l8-8",
+  calendar: "M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M7 14h2M11 14h2M15 14h2M7 17h2M11 17h2",
+  pen: "M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3M4 20h16",
+  tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01",
+  event: "M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6",
 };
 
 export function Icon({ name, size = 16, className }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {

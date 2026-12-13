@@ -59,10 +59,11 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
           ? "vinyl_floor"
           : "carpet";
 
-  const t = 0.1;
   const platformH = has("raised_floor") ? 0.1 : 0.02;
   // ارتفاع الحوائط: بين 2.5 و 4 م بدون تجاوز أقصى ارتفاع مسموح
   const wallH = r2(Math.min(H - platformH, Math.max(2.5, Math.min(4, H))));
+  // الحوائط العالية (أكتر من 3 م) بتتعمل دبل (سُمك 20 سم) عشان تثبت من غير دعامات
+  const t = wallH > 3 ? 0.2 : 0.1;
   const els: BoothElement[] = [];
   let n = 0;
   const add = (e: Omit<BoothElement, "id" | "notes" | "text" | "graphic" | "shape" | "rotationY" | "y"> & Partial<BoothElement>) => {
@@ -396,6 +397,8 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
     add({ type: "column", label: L("عمود مركزي بالشعار", "Central logo column"), x: 0, z: 0, y: y0, width: 0.6, depth: 0.6, height: Math.min(3, H - y0), color: secondary, material: "pvc_print", text: input.companyName, graphic: true });
   }
 
+  relocateSmallItems(els, W, D);
+
   const spec: BoothSpec = {
     title: L(`بوث ${input.companyName}`, `${input.companyName} Booth`),
     conceptSummary: input.lang === "en" ? conceptEn(input, open.length) : `تصميم ${styleAr(input.style)} لبوث ${boothTypeAr(input.boothType)} بمساحة ${W}×${D} م (${r2(W * D)} م²) وارتفاع أقصى ${H} م، يعتمد على ألوان الهوية (${primary} / ${secondary} / ${accent}) مع إبراز اسم ${input.companyName} على الحائط الرئيسي${has("hanging_sign") && H >= 3.5 ? " واليافطة المعلقة" : ""}، وتوزيع واضح بين منطقة الاستقبال والعرض${has("meeting_area") ? " والاجتماعات" : ""}.`,
@@ -415,6 +418,43 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
   spec.cost = estimateCost(spec.elements, input);
   // ضمان نهائي للالتزام بالحدود
   return sanitizeSpec(spec, input).spec;
+}
+
+/** النباتات والكراسي وستاندات البروشور اللي اتحطت فوق عنصر تاني بتتنقل لأقرب مكان فاضي (أو تتشال) */
+function relocateSmallItems(els: BoothElement[], W: number, D: number) {
+  const box = (e: BoothElement, x = e.x, z = e.z) => {
+    const a = (e.rotationY * Math.PI) / 180;
+    const hx = (Math.abs(Math.cos(a)) * e.width + Math.abs(Math.sin(a)) * e.depth) / 2;
+    const hz = (Math.abs(Math.sin(a)) * e.width + Math.abs(Math.cos(a)) * e.depth) / 2;
+    return { x0: x - hx, x1: x + hx, z0: z - hz, z1: z + hz, hx, hz };
+  };
+  const floor = (e: BoothElement) => !["platform", "spotlight", "hanging_sign", "header_fascia", "lightbox", "screen"].includes(e.type) && e.y < 0.3;
+  const small = new Set(["plant", "chair", "brochure_stand"]);
+  const hits = (m: BoothElement, x: number, z: number) => {
+    const M = box(m, x, z);
+    if (M.x0 < -W / 2 || M.x1 > W / 2 || M.z0 < -D / 2 || M.z1 > D / 2) return true;
+    return els.some((o) => {
+      if (o === m || !floor(o)) return false;
+      if ((m.type === "chair" && (o.type === "table" || o.type === "chair"))) return false;
+      const O = box(o);
+      return Math.min(M.x1, O.x1) - Math.max(M.x0, O.x0) > 0.02 && Math.min(M.z1, O.z1) - Math.max(M.z0, O.z0) > 0.02;
+    });
+  };
+  for (let i = els.length - 1; i >= 0; i--) {
+    const e = els[i];
+    if (!small.has(e.type) || !hits(e, e.x, e.z)) continue;
+    let best: { x: number; z: number; d: number } | null = null;
+    for (let x = -W / 2; x <= W / 2; x += 0.1)
+      for (let z = -D / 2; z <= D / 2; z += 0.1) {
+        const d = Math.hypot(x - e.x, z - e.z);
+        if (d > 2.5 || (best && d >= best.d) || hits(e, x, z)) continue;
+        best = { x, z, d };
+      }
+    if (best) {
+      e.x = Math.round(best.x * 100) / 100;
+      e.z = Math.round(best.z * 100) / 100;
+    } else els.splice(i, 1);
+  }
 }
 
 function styleAr(s: BoothInput["style"]) {

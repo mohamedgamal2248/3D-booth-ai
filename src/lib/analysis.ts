@@ -2,12 +2,13 @@ import { openSidesFor } from "./generator";
 import type { BoothElement, BoothInput, BoothSpec } from "./schema";
 import { wallTextAnchor } from "./textAnchor";
 import { localeOf, tr, type Lang } from "./i18n";
+import { complianceChecks } from "./compliance";
 
 /* ------------------------------------------------------------------ */
 /*  تحليل التصميم: فحوصات عملية + خريطة رؤية اسم الشركة من الممر       */
 /* ------------------------------------------------------------------ */
 
-export type CheckLevel = "ok" | "warn" | "error";
+export type CheckLevel = "ok" | "info" | "warn" | "error";
 
 export interface DesignCheck {
   id: string;
@@ -15,6 +16,8 @@ export interface DesignCheck {
   title: string;
   detail: string;
   elementIds?: string[];
+  /** design = تجربة الزائر والهوية، build = التنفيذ واللوائح */
+  group?: "design" | "build";
 }
 
 export interface Analysis {
@@ -25,6 +28,10 @@ export interface Analysis {
   heat: { x: number; z: number; v: number }[];
   heatStep: number;
   brandTargets: number;
+  /** نسبة أرضية البوث الحرة اللي الزائر شايفها من الممر */
+  openness: number;
+  /** السعة المريحة (زائر في نفس الوقت، 1.5 م² للفرد) */
+  capacity: number;
 }
 
 type V3 = [number, number, number];
@@ -171,7 +178,7 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput, lang: Lang = "
 
   // 3) الممرات الداخلية (أقل من 0.8 م بين عنصرين)
   const narrow: [BoothElement, BoothElement, number][] = [];
-  const movable = floorEls.filter((e) => e.type !== "wall" && e.type !== "chair" && e.type !== "plant");
+  const movable = floorEls.filter((e) => e.type !== "wall" && e.type !== "chair" && e.type !== "plant" && e.type !== "brochure_stand");
   for (let i = 0; i < movable.length; i++)
     for (let j = i + 1; j < movable.length; j++) {
       const A = footprintAabb(movable[i]),
@@ -295,9 +302,32 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput, lang: Lang = "
         : { id: "budget", level: "ok", title: t("داخل الميزانية", "Within budget"), detail: `${t("متبقي", "Remaining")} ${Math.round(input.budget - spec.cost.total).toLocaleString(localeOf(lang))} ${spec.cost.currency}` },
     );
 
-  const penalty = checks.reduce((s, c) => s + (c.level === "error" ? 18 : c.level === "warn" ? 7 : 0), 0);
+  // 11) الانفتاح: قد إيه الزائر شايف جوه البوث من الممر (بوث مقفول = زوار أقل)
+  const occupied = blockers.map(footprintAabb);
+  const pts: V3[] = [];
+  for (let x = -W / 2 + 0.25; x < W / 2; x += 0.5)
+    for (let z = -D / 2 + 0.25; z < D / 2; z += 0.5) if (!occupied.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)) pts.push([x, 1.1, z]);
+  const eyes: V3[] = [];
+  const along = (n: number) => Array.from({ length: Math.max(2, Math.ceil(n)) + 1 }, (_, i) => -n / 2 + (i * n) / Math.max(2, Math.ceil(n)));
+  if (open.includes("front")) along(W).forEach((x) => eyes.push([x, 1.6, D / 2 + 1.5]));
+  if (open.includes("back")) along(W).forEach((x) => eyes.push([x, 1.6, -D / 2 - 1.5]));
+  if (open.includes("left")) along(D).forEach((z) => eyes.push([-W / 2 - 1.5, 1.6, z]));
+  if (open.includes("right")) along(D).forEach((z) => eyes.push([W / 2 + 1.5, 1.6, z]));
+  const seenIn = pts.filter((p) => eyes.some((eye) => !blockers.some((b) => segmentHitsElement(eye, p, b)))).length;
+  const openness = pts.length ? seenIn / pts.length : 0;
+  checks.push({
+    id: "open",
+    level: openness < 0.45 ? "warn" : "ok",
+    title: t(`${Math.round(openness * 100)}% من البوث باين من الممر`, `${Math.round(openness * 100)}% of the booth is visible from the aisle`),
+    detail: openness < 0.45 ? t("البوث مقفول: الزائر مش شايف اللي جوه فبيتردد يدخل. افتح الواجهة أو حرّك الحوائط والأرفف للخلف", "The booth feels closed: visitors can't see inside and hesitate to enter. Open the front or move walls and shelves back") : t("واجهة مفتوحة وجاذبة للدخول", "Open, inviting frontage"),
+  });
+
+  for (const c of checks) c.group = "design";
+  checks.push(...complianceChecks(spec, input, lang));
+
+  const penalty = checks.reduce((s, c) => s + (c.group === "build" ? (c.level === "error" ? 12 : c.level === "warn" ? 4 : 0) : c.level === "error" ? 18 : c.level === "warn" ? 7 : 0), 0);
   const score = Math.max(0, Math.min(100, Math.round(100 - penalty + (visibility - 0.6) * 10)));
-  return { score, checks, visibility, heat, heatStep: step, brandTargets: targets.length };
+  return { score, checks, visibility, heat, heatStep: step, brandTargets: targets.length, openness, capacity: cap };
 }
 
 /** خريطة حرارية SVG: المخطط + نقاط الممر حسب عدد عناصر الهوية الظاهرة */

@@ -102,6 +102,7 @@ export function buildBooth(spec: BoothSpec, opts: BuildOptions): THREE.Group {
             logo: brand.logo,
             variant,
             anchor: e.type === "wall" ? wallTextAnchor(e, spec) : undefined,
+            qr: e.type === "totem" && W >= 0.3 ? brand.qrTotem : undefined,
           });
           front = new THREE.MeshPhysicalMaterial({
             map,
@@ -139,7 +140,7 @@ export function buildBooth(spec: BoothSpec, opts: BuildOptions): THREE.Group {
       }
       case "counter": {
         const front = new THREE.MeshPhysicalMaterial({
-          map: graphicTexture(e.id, W, H, { bg: e.color, primary: e.color, accent, text: text || brand.companyName, logo: brand.logo, variant: "band" }),
+          map: graphicTexture(e.id, W, H, { bg: e.color, primary: e.color, accent, text: text || brand.companyName, logo: brand.logo, variant: "band", qr: brand.qrCounter }),
           roughness: 0.25,
           clearcoat: 1,
         });
