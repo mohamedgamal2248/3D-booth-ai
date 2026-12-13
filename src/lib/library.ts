@@ -1,4 +1,5 @@
 import type { BoothElement, BoothSpec, ElementType } from "./schema";
+import type { Lang } from "./i18n";
 
 /** مكتبة العناصر الجاهزة للإضافة اليدوية (مقاسات قياسية في المعارض) */
 export interface LibraryItem {
@@ -25,3 +26,37 @@ export const LIBRARY: LibraryItem[] = [
   { type: "column", label: "عمود", icon: "▮", make: (s) => ({ ...base, type: "column", label: "عمود", y: 0, width: 0.4, depth: 0.4, height: Math.min(3, s.footprint.maxHeight), color: s.palette.primary, material: "aluminum" }) },
   { type: "spotlight", label: "سبوت لايت", icon: "✦", make: (s) => ({ ...base, type: "spotlight", label: "سبوت لايت", y: Math.max(0, Math.min(3.2, s.footprint.maxHeight) - 0.15), width: 0.12, depth: 0.12, height: 0.12, color: "#222222", material: "led" }) },
 ];
+
+/** أسماء العناصر بالإنجليزي: [اسم الزرار، اسم العنصر، ملاحظات] */
+const LIBRARY_EN: Partial<Record<ElementType, [string, string, string?]>> = {
+  counter: ["Counter", "Counter"],
+  screen: ['55" screen', '55" screen'],
+  table: ["Table", "Meeting table"],
+  chair: ["Chair", "Chair"],
+  shelf: ["Display shelf", "Product display shelf"],
+  totem: ["Totem", "Totem"],
+  lightbox: ["Lightbox", "Lightbox"],
+  brochure_stand: ["Brochures", "Brochure stand"],
+  plant: ["Plant", "Decor plant"],
+  storage_room: ["Storage room", "Storage room", "80 cm lockable door"],
+  wall: ["Wall", "Partition wall"],
+  column: ["Column", "Column"],
+  spotlight: ["Spotlight", "Spotlight"],
+};
+
+/** المكتبة باللغة المطلوبة (نفس شكل LIBRARY) */
+export function library(lang: Lang = "ar"): LibraryItem[] {
+  if (lang !== "en") return LIBRARY;
+  return LIBRARY.map((it) => {
+    const en = LIBRARY_EN[it.type];
+    if (!en) return it;
+    return {
+      ...it,
+      label: en[0],
+      make: (s: BoothSpec, b: string) => {
+        const el = it.make(s, b);
+        return { ...el, label: en[1], notes: el.notes ? en[2] ?? el.notes : el.notes };
+      },
+    };
+  });
+}

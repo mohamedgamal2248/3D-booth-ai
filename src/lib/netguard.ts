@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { tr, type Lang } from "./i18n";
 
 /* حماية السيرفر من طلبات لعناوين داخلية (SSRF) لما الرابط جاي من المستخدم */
 
@@ -58,16 +59,17 @@ function expandV6(ip: string): number[] | null {
   return all.map((h) => parseInt(h, 16));
 }
 
-export async function assertPublicUrl(u: URL, opts: { httpsOnly?: boolean } = {}) {
-  if (opts.httpsOnly ? u.protocol !== "https:" : u.protocol !== "https:" && u.protocol !== "http:") throw new Error(opts.httpsOnly ? "الرابط لازم يبدأ بـ https://" : "الرابط لازم يبدأ بـ http أو https");
-  if (u.username || u.password) throw new Error("رابط غير مسموح");
-  if (u.port && !["80", "443"].includes(u.port)) throw new Error("رابط غير مسموح (المنفذ)");
+export async function assertPublicUrl(u: URL, opts: { httpsOnly?: boolean; lang?: Lang } = {}) {
+  const L = (ar: string, en: string) => tr(opts.lang, ar, en);
+  if (opts.httpsOnly ? u.protocol !== "https:" : u.protocol !== "https:" && u.protocol !== "http:") throw new Error(opts.httpsOnly ? L("الرابط لازم يبدأ بـ https://", "The URL must start with https://") : L("الرابط لازم يبدأ بـ http أو https", "The URL must start with http or https"));
+  if (u.username || u.password) throw new Error(L("رابط غير مسموح", "URL not allowed"));
+  if (u.port && !["80", "443"].includes(u.port)) throw new Error(L("رابط غير مسموح (المنفذ)", "URL not allowed (port)"));
   const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (/^(localhost|.*\.localhost|.*\.local|.*\.internal|metadata\.google\.internal)$/i.test(host)) throw new Error("رابط غير مسموح");
+  if (/^(localhost|.*\.localhost|.*\.local|.*\.internal|metadata\.google\.internal)$/i.test(host)) throw new Error(L("رابط غير مسموح", "URL not allowed"));
   const addrs = isIP(host)
     ? [{ address: host }]
     : await lookup(host, { all: true }).catch(() => {
-        throw new Error("الموقع مش موجود أو مش متاح");
+        throw new Error(L("الموقع مش موجود أو مش متاح", "The site does not exist or is unreachable"));
       });
-  if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error("رابط غير مسموح (عنوان داخلي)");
+  if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error(L("رابط غير مسموح (عنوان داخلي)", "URL not allowed (internal address)"));
 }

@@ -48,6 +48,7 @@ export const BoothInputSchema = z.object({
   budget: z.number().min(0).default(0),
   currency: z.string().max(5).default(""),
   notes: z.string().max(2000).default(""),
+  lang: z.enum(["ar", "en"]).default("ar"), // لغة النصوص الناتجة (أسماء العناصر، الوصف، التكلفة)
 });
 export type BoothInput = z.infer<typeof BoothInputSchema>;
 

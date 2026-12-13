@@ -1,5 +1,6 @@
 import { estimateCost, finalizeCost, regionFor } from "./cost";
 import { ELEMENT_TYPES, MATERIALS, type BoothElement, type BoothInput, type BoothSpec } from "./schema";
+import { tr } from "./i18n";
 
 /**
  * مولد التصميم بالقواعد (Rules engine): يحوّل مدخلات الشركة لتصميم بوث
@@ -34,6 +35,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
   const W = input.width;
   const D = input.depth;
   const H = input.height;
+  const L = (ar: string, en: string) => tr(input.lang, ar, en);
   const has = (f: BoothInput["features"][number]) => input.features.includes(f);
   const open = openSidesFor(input.boothType);
   const closed = (s: Side) => !open.includes(s);
@@ -84,7 +86,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
   // الأرضية
   add({
     type: "platform",
-    label: has("raised_floor") ? "أرضية مرفوعة" : "تشطيب الأرضية",
+    label: has("raised_floor") ? L("أرضية مرفوعة", "Raised floor") : L("تشطيب الأرضية", "Floor finish"),
     x: 0,
     z: 0,
     width: W,
@@ -92,7 +94,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
     height: platformH,
     color: floorMat === "carpet" ? mix(secondary, "#808080", 0.55) : floorMat === "laminate_wood" ? "#b08a5a" : "#d9dce1",
     material: floorMat,
-    notes: has("raised_floor") ? "هيكل خشبي 10 سم مع رامب للدخول وحافة ألومنيوم" : "",
+    notes: has("raised_floor") ? L("هيكل خشبي 10 سم مع رامب للدخول وحافة ألومنيوم", "10 cm timber frame with access ramp and aluminium edge trim") : "",
   });
   const y0 = platformH;
 
@@ -103,7 +105,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
   if (closed("back")) {
     add({
       type: "wall",
-      label: "الحائط الخلفي",
+      label: L("الحائط الخلفي", "Back wall"),
       x: 0,
       z: -D / 2 + t / 2,
       y: y0,
@@ -114,11 +116,11 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       material: wallMat,
       text: input.companyName,
       graphic: true,
-      notes: "ألواح MDF 18مم على هيكل خشبي، تثبيت الجرافيك بلاصق/قماش مشدود",
+      notes: L("ألواح MDF 18مم على هيكل خشبي، تثبيت الجرافيك بلاصق/قماش مشدود", "18 mm MDF panels on timber frame; graphics applied as adhesive vinyl or tension fabric"),
     });
     add({
       type: "header_fascia",
-      label: "شريط هيدر علوي",
+      label: L("شريط هيدر علوي", "Header fascia"),
       x: 0,
       z: -D / 2 + t + 0.03,
       y: y0 + wallH - 0.45,
@@ -134,7 +136,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
   if (closed("left")) {
     add({
       type: "wall",
-      label: "الحائط الجانبي الأيسر",
+      label: L("الحائط الجانبي الأيسر", "Left side wall"),
       x: -W / 2 + t / 2,
       z: closed("back") ? t / 2 : 0,
       y: y0,
@@ -151,7 +153,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
   if (closed("right")) {
     add({
       type: "wall",
-      label: "الحائط الجانبي الأيمن",
+      label: L("الحائط الجانبي الأيمن", "Right side wall"),
       x: W / 2 - t / 2,
       z: closed("back") ? t / 2 : 0,
       y: y0,
@@ -175,7 +177,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
     const sz = island ? 0 : -D / 2 + (closed("back") ? t : 0) + storageD / 2;
     add({
       type: "storage_room",
-      label: "غرفة تخزين",
+      label: L("غرفة تخزين", "Storage room"),
       x: sx,
       z: sz,
       y: y0,
@@ -186,7 +188,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       material: wallMat,
       text: island ? input.companyName : "",
       graphic: island,
-      notes: "باب 80 سم بقفل، رف داخلي، مخرج كهرباء",
+      notes: L("باب 80 سم بقفل، رف داخلي، مخرج كهرباء", "80 cm lockable door, internal shelf, power outlet"),
     });
     if (!island) backZoneMaxX = sx - storageW / 2;
   }
@@ -205,7 +207,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       for (let i = 0; i < count; i++) {
         add({
           type: "screen",
-          label: `شاشة ${inchLbl} بوصة ${i + 1}`,
+          label: L(`شاشة ${inchLbl} بوصة ${i + 1}`, `${inchLbl}" screen ${i + 1}`),
           x: backZoneMinX + (span * (i + 1)) / (count + 1),
           z: -D / 2 + t + 0.04,
           y: y0 + 1.3,
@@ -214,7 +216,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
           height: sh,
           color: "#111111",
           material: "led",
-          notes: "حامل جداري ثابت، مشغل محتوى USB، مخرج كهرباء خلف الشاشة",
+          notes: L("حامل جداري ثابت، مشغل محتوى USB، مخرج كهرباء خلف الشاشة", "Fixed wall mount, USB media player, power outlet behind the screen"),
         });
       }
     } else {
@@ -225,7 +227,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
         const off = has("storage_room") ? storageD / 2 + 0.04 : 0.35;
         add({
           type: "screen",
-          label: `شاشة 55 بوصة ${i + 1}`,
+          label: L(`شاشة 55 بوصة ${i + 1}`, `55" screen ${i + 1}`),
           x: Math.sin(rad) * off,
           z: Math.cos(rad) * off,
           y: y0 + 1.3,
@@ -246,7 +248,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
     const cx = open.includes("right") && !open.includes("left") ? W / 2 - cw / 2 - 0.6 : -W / 2 + cw / 2 + (closed("left") ? t : 0) + 0.6;
     add({
       type: "counter",
-      label: "كاونتر الاستقبال",
+      label: L("كاونتر الاستقبال", "Reception counter"),
       x: input.boothType === "island" ? 0 : cx,
       z: input.boothType === "island" ? D / 2 - 0.9 : D / 2 - 0.75,
       y: y0,
@@ -257,12 +259,12 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       material: "acrylic",
       text: input.companyName,
       graphic: true,
-      notes: "سطح كوريان أبيض، رف داخلي، إضاءة LED سفلية",
+      notes: L("سطح كوريان أبيض، رف داخلي، إضاءة LED سفلية", "White Corian top, internal shelf, LED underlighting"),
     });
     if (has("brochure_stand")) {
       add({
         type: "brochure_stand",
-        label: "ستاند بروشورات",
+        label: L("ستاند بروشورات", "Brochure stand"),
         x: Math.min(W / 2 - 0.25, (input.boothType === "island" ? 0 : cx) + cw / 2 + 0.35),
         z: D / 2 - 0.5,
         y: y0,
@@ -274,7 +276,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       });
     }
   } else if (has("brochure_stand")) {
-    add({ type: "brochure_stand", label: "ستاند بروشورات", x: 0, z: D / 2 - 0.4, y: y0, width: 0.3, depth: 0.35, height: 1.4, color: "#e8e8e8", material: "acrylic" });
+    add({ type: "brochure_stand", label: L("ستاند بروشورات", "Brochure stand"), x: 0, z: D / 2 - 0.4, y: y0, width: 0.3, depth: 0.35, height: 1.4, color: "#e8e8e8", material: "acrylic" });
   }
 
   // منطقة الاجتماعات
@@ -285,13 +287,13 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
     const lim = (v: number, half: number) => Math.max(-half + meetR + 0.1, Math.min(half - meetR - 0.1, v));
     const mx = lim(open.includes("right") && !open.includes("left") ? -W / 4 : W / 4, W / 2);
     const mz = lim(input.boothType === "island" ? -D / 4 : D * 0.05, D / 2);
-    add({ type: "table", label: "طاولة اجتماعات", x: mx, z: mz, y: y0, width: tableR, depth: tableR, height: 0.75, color: "#fafafa", material: "laminate_wood", shape: "cylinder" });
+    add({ type: "table", label: L("طاولة اجتماعات", "Meeting table"), x: mx, z: mz, y: y0, width: tableR, depth: tableR, height: 0.75, color: "#fafafa", material: "laminate_wood", shape: "cylinder" });
     for (let i = 0; i < seats; i++) {
       const a = (i / seats) * Math.PI * 2;
       const rr = tableR / 2 + 0.38;
       add({
         type: "chair",
-        label: `كرسي ${i + 1}`,
+        label: L(`كرسي ${i + 1}`, `Chair ${i + 1}`),
         x: mx + Math.sin(a) * rr,
         z: mz + Math.cos(a) * rr,
         y: y0,
@@ -312,7 +314,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       for (let i = 0; i < shelvesN; i++) {
         add({
           type: "shelf",
-          label: `رف عرض ${i + 1}`,
+          label: L(`رف عرض ${i + 1}`, `Display shelf ${i + 1}`),
           x: -W / 2 + t + 0.2,
           z: -D / 2 + 0.9 + i * 1.3,
           y: y0,
@@ -325,25 +327,25 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
         });
       }
     } else {
-      add({ type: "shelf", label: "رف عرض", x: -W / 4, z: -D / 2 + 0.6, y: y0, width: 1.0, depth: 0.4, height: 2.0, color: neutral, material: "mdf_painted" });
+      add({ type: "shelf", label: L("رف عرض", "Display shelf"), x: -W / 4, z: -D / 2 + 0.6, y: y0, width: 1.0, depth: 0.4, height: 2.0, color: neutral, material: "mdf_painted" });
     }
   }
 
   // لايت بوكس
   if (has("lightbox")) {
     if (closed("right") && !has("storage_room")) {
-      add({ type: "lightbox", label: "لايت بوكس", x: W / 2 - t - 0.06, z: 0, y: y0 + 0.6, width: Math.min(2, D * 0.45), depth: 0.1, height: Math.min(1.8, wallH - 0.8), rotationY: -90, color: accent, material: "fabric_tension", text: input.tagline || input.companyName, graphic: true });
+      add({ type: "lightbox", label: L("لايت بوكس", "Lightbox"), x: W / 2 - t - 0.06, z: 0, y: y0 + 0.6, width: Math.min(2, D * 0.45), depth: 0.1, height: Math.min(1.8, wallH - 0.8), rotationY: -90, color: accent, material: "fabric_tension", text: input.tagline || input.companyName, graphic: true });
     } else if (closed("left")) {
-      add({ type: "lightbox", label: "لايت بوكس", x: -W / 2 + t + 0.06, z: D / 2 - 0.9, y: y0 + 0.6, width: 1.2, depth: 0.1, height: Math.min(1.6, wallH - 0.8), rotationY: 90, color: accent, material: "fabric_tension", text: input.tagline || input.companyName, graphic: true });
+      add({ type: "lightbox", label: L("لايت بوكس", "Lightbox"), x: -W / 2 + t + 0.06, z: D / 2 - 0.9, y: y0 + 0.6, width: 1.2, depth: 0.1, height: Math.min(1.6, wallH - 0.8), rotationY: 90, color: accent, material: "fabric_tension", text: input.tagline || input.companyName, graphic: true });
     } else {
-      add({ type: "lightbox", label: "لايت بوكس قائم", x: -W / 2 + 0.6, z: -D / 2 + 0.6, y: y0, width: 1.0, depth: 0.3, height: Math.min(2.2, H - y0), rotationY: 45, color: accent, material: "fabric_tension", text: input.companyName, graphic: true });
+      add({ type: "lightbox", label: L("لايت بوكس قائم", "Freestanding lightbox"), x: -W / 2 + 0.6, z: -D / 2 + 0.6, y: y0, width: 1.0, depth: 0.3, height: Math.min(2.2, H - y0), rotationY: 45, color: accent, material: "fabric_tension", text: input.companyName, graphic: true });
     }
   }
 
   // توتم
   if (has("totem")) {
     const tx = open.includes("right") ? W / 2 - 0.4 : W / 2 - 0.5 - (closed("right") ? t : 0);
-    add({ type: "totem", label: "توتم الشعار", x: tx, z: D / 2 - 0.4, y: y0, width: 0.6, depth: 0.6, height: Math.min(2.6, H - y0), color: primary, material: "pvc_print", text: input.companyName, graphic: true });
+    add({ type: "totem", label: L("توتم الشعار", "Logo totem"), x: tx, z: D / 2 - 0.4, y: y0, width: 0.6, depth: 0.6, height: Math.min(2.6, H - y0), color: primary, material: "pvc_print", text: input.companyName, graphic: true });
   }
 
   // يافطة معلقة
@@ -351,7 +353,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
     const dia = r2(Math.min(4, Math.min(W, D) * 0.55));
     add({
       type: "hanging_sign",
-      label: "يافطة معلقة",
+      label: L("يافطة معلقة", "Hanging sign"),
       x: 0,
       z: 0,
       y: r2(H - 1.0),
@@ -363,7 +365,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       shape: input.style === "industrial" || input.style === "minimal" ? "square_ring" : "ring",
       text: input.companyName,
       graphic: true,
-      notes: "تحتاج موافقة المنظم على نقاط التعليق (Rigging points)",
+      notes: L("تحتاج موافقة المنظم على نقاط التعليق (Rigging points)", "Requires organiser approval for rigging points"),
     });
   }
 
@@ -374,7 +376,7 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
       [W / 2 - 0.35, -D / 2 + 0.5],
     ];
     if (input.boothType === "island") pts.push([W / 2 - 0.35, D / 2 - 0.35]);
-    pts.forEach(([px, pz], i) => add({ type: "plant", label: `نبات ديكور ${i + 1}`, x: px, z: pz, y: y0, width: 0.45, depth: 0.45, height: 1.3, color: "#3f7d4e", material: "foliage", shape: "cylinder" }));
+    pts.forEach(([px, pz], i) => add({ type: "plant", label: L(`نبات ديكور ${i + 1}`, `Decor plant ${i + 1}`), x: px, z: pz, y: y0, width: 0.45, depth: 0.45, height: 1.3, color: "#3f7d4e", material: "foliage", shape: "cylinder" }));
   }
 
   // سبوت لايت
@@ -382,31 +384,31 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
     if (closed("back")) {
       const count = Math.max(2, Math.min(8, Math.round(W / 1.2)));
       for (let i = 0; i < count; i++) {
-        add({ type: "spotlight", label: `سبوت ${i + 1}`, x: -W / 2 + (W * (i + 0.5)) / count, z: -D / 2 + t + 0.25, y: y0 + wallH - 0.15, width: 0.12, depth: 0.12, height: 0.15, color: "#222222", material: "led" });
+        add({ type: "spotlight", label: L(`سبوت ${i + 1}`, `Spotlight ${i + 1}`), x: -W / 2 + (W * (i + 0.5)) / count, z: -D / 2 + t + 0.25, y: y0 + wallH - 0.15, width: 0.12, depth: 0.12, height: 0.15, color: "#222222", material: "led" });
       }
     } else {
-      [-1, 1].forEach((s, i) => add({ type: "spotlight", label: `سبوت ${i + 1}`, x: s * W * 0.25, z: 0, y: Math.min(H - 0.15, wallH + 0.5), width: 0.12, depth: 0.12, height: 0.15, color: "#222222", material: "led" }));
+      [-1, 1].forEach((s, i) => add({ type: "spotlight", label: L(`سبوت ${i + 1}`, `Spotlight ${i + 1}`), x: s * W * 0.25, z: 0, y: Math.min(H - 0.15, wallH + 0.5), width: 0.12, depth: 0.12, height: 0.15, color: "#222222", material: "led" }));
     }
   }
 
   // أعمدة للجزيرة/البينينسولا بدون حوائط خلفية
   if (input.boothType === "island" && !has("storage_room")) {
-    add({ type: "column", label: "عمود مركزي بالشعار", x: 0, z: 0, y: y0, width: 0.6, depth: 0.6, height: Math.min(3, H - y0), color: secondary, material: "pvc_print", text: input.companyName, graphic: true });
+    add({ type: "column", label: L("عمود مركزي بالشعار", "Central logo column"), x: 0, z: 0, y: y0, width: 0.6, depth: 0.6, height: Math.min(3, H - y0), color: secondary, material: "pvc_print", text: input.companyName, graphic: true });
   }
 
   const spec: BoothSpec = {
-    title: `بوث ${input.companyName}`,
-    conceptSummary: `تصميم ${styleAr(input.style)} لبوث ${boothTypeAr(input.boothType)} بمساحة ${W}×${D} م (${r2(W * D)} م²) وارتفاع أقصى ${H} م، يعتمد على ألوان الهوية (${primary} / ${secondary} / ${accent}) مع إبراز اسم ${input.companyName} على الحائط الرئيسي${has("hanging_sign") && H >= 3.5 ? " واليافطة المعلقة" : ""}، وتوزيع واضح بين منطقة الاستقبال والعرض${has("meeting_area") ? " والاجتماعات" : ""}.`,
+    title: L(`بوث ${input.companyName}`, `${input.companyName} Booth`),
+    conceptSummary: input.lang === "en" ? conceptEn(input, open.length) : `تصميم ${styleAr(input.style)} لبوث ${boothTypeAr(input.boothType)} بمساحة ${W}×${D} م (${r2(W * D)} م²) وارتفاع أقصى ${H} م، يعتمد على ألوان الهوية (${primary} / ${secondary} / ${accent}) مع إبراز اسم ${input.companyName} على الحائط الرئيسي${has("hanging_sign") && H >= 3.5 ? " واليافطة المعلقة" : ""}، وتوزيع واضح بين منطقة الاستقبال والعرض${has("meeting_area") ? " والاجتماعات" : ""}.`,
     footprint: { width: W, depth: D, maxHeight: H },
     openSides: open,
     palette: { primary, secondary, accent, neutral },
     elements: els,
     cost: { currency: "", items: [], subtotal: 0, contingencyPercent: 10, taxPercent: 0, total: 0, assumptions: [] },
     fabricationNotes: [
-      "كل المقاسات بالمتر ومن مركز الأرضية؛ يتم مراجعة المقاسات النهائية مع مخطط القاعة الرسمي.",
-      "الحوائط: ألواح MDF 18مم على هيكل خشبي 5×5 سم، دهان أو تغليف بفينيل مطبوع.",
-      "ملفات الطباعة مُضاف لها هامش نزف (Bleed) 30 مم من كل جانب.",
-      "التأكد من اشتراطات المنظم: أقصى ارتفاع، مواد مقاومة للحريق، نقاط الكهرباء.",
+      L("كل المقاسات بالمتر ومن مركز الأرضية؛ يتم مراجعة المقاسات النهائية مع مخطط القاعة الرسمي.", "All dimensions are in metres from the floor centre; verify final dimensions against the official hall plan."),
+      L("الحوائط: ألواح MDF 18مم على هيكل خشبي 5×5 سم، دهان أو تغليف بفينيل مطبوع.", "Walls: 18 mm MDF panels on a 5×5 cm timber frame, painted or wrapped in printed vinyl."),
+      L("ملفات الطباعة مُضاف لها هامش نزف (Bleed) 30 مم من كل جانب.", "Print files include a 30 mm bleed on every side."),
+      L("التأكد من اشتراطات المنظم: أقصى ارتفاع، مواد مقاومة للحريق، نقاط الكهرباء.", "Check organiser rules: maximum height, fire-retardant materials, power points."),
     ],
     timelineDays: Math.max(7, Math.round(7 + W * D * 0.3)),
   };
@@ -417,6 +419,13 @@ export function generateRulesSpec(input: BoothInput): BoothSpec {
 
 function styleAr(s: BoothInput["style"]) {
   return { modern: "عصري", minimal: "بسيط (Minimal)", luxury: "فاخر", tech: "تقني", natural: "طبيعي", industrial: "صناعي" }[s];
+}
+function conceptEn(input: BoothInput, openCount: number) {
+  const { width: W, depth: D, height: H } = input;
+  const { primary, secondary, accent } = input.colors;
+  const style = { modern: "modern", minimal: "minimal", luxury: "luxury", tech: "tech-forward", natural: "natural", industrial: "industrial" }[input.style];
+  const has = (f: BoothInput["features"][number]) => input.features.includes(f);
+  return `A ${style} ${input.boothType} booth (${openCount} open side${openCount > 1 ? "s" : ""}) of ${W}×${D} m (${r2(W * D)} m²) with a maximum height of ${H} m, built around the brand colours (${primary} / ${secondary} / ${accent}). ${input.companyName} is featured on the main wall${has("hanging_sign") && H >= 3.5 ? " and the hanging sign" : ""}, with a clear split between reception and display${has("meeting_area") ? " and meetings" : ""}.`;
 }
 function boothTypeAr(s: BoothInput["boothType"]) {
   return { inline: "داخلي (جهة واحدة مفتوحة)", corner: "ركني (جهتين مفتوحتين)", peninsula: "شبه جزيرة (3 جهات مفتوحة)", island: "جزيرة (4 جهات مفتوحة)" }[s];
@@ -430,6 +439,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
  */
 export function sanitizeSpec(spec: BoothSpec, input: BoothInput): { spec: BoothSpec; warnings: string[] } {
   const warnings: string[] = [];
+  const L = (ar: string, en: string) => tr(input.lang, ar, en);
   const W = input.width;
   const D = input.depth;
   const H = input.height;
@@ -451,7 +461,7 @@ export function sanitizeSpec(spec: BoothSpec, input: BoothInput): { spec: BoothS
     e.rotationY = num(e.rotationY, 0) % 360;
     e.y = clamp(num(e.y, 0), 0, H);
     if (e.y + e.height > H + 1e-6) {
-      warnings.push(`تم ضبط ارتفاع "${e.label}" ليلتزم بالحد الأقصى ${H} م`);
+      warnings.push(L(`تم ضبط ارتفاع "${e.label}" ليلتزم بالحد الأقصى ${H} م`, `Adjusted the height of "${e.label}" to respect the ${H} m limit`));
       e.y = Math.max(0, H - e.height);
     }
     if (e.type === "platform") {
@@ -471,13 +481,13 @@ export function sanitizeSpec(spec: BoothSpec, input: BoothInput): { spec: BoothS
       const s = Math.min(W / (hx * 2), D / (hz * 2));
       e.width *= s;
       e.depth *= s;
-      warnings.push(`تم تصغير "${e.label}" ليناسب مساحة البوث`);
+      warnings.push(L(`تم تصغير "${e.label}" ليناسب مساحة البوث`, `Scaled down "${e.label}" to fit the booth footprint`));
     }
     const hx2 = Math.min(hx, W / 2);
     const hz2 = Math.min(hz, D / 2);
     const nx = clamp(num(e.x, 0), -W / 2 + hx2, W / 2 - hx2);
     const nz = clamp(num(e.z, 0), -D / 2 + hz2, D / 2 - hz2);
-    if (Math.abs(nx - e.x) > 0.02 || Math.abs(nz - e.z) > 0.02) warnings.push(`تم تحريك "${e.label}" لداخل حدود البوث`);
+    if (Math.abs(nx - e.x) > 0.02 || Math.abs(nz - e.z) > 0.02) warnings.push(L(`تم تحريك "${e.label}" لداخل حدود البوث`, `Moved "${e.label}" inside the booth boundary`));
     e.x = nx;
     e.z = nz;
     let id = e.id || `${e.type}_${elements.length + 1}`;
@@ -488,7 +498,7 @@ export function sanitizeSpec(spec: BoothSpec, input: BoothInput): { spec: BoothS
     elements.push(e);
   }
   if (!elements.some((e) => e.type === "platform")) {
-    elements.unshift({ id: "platform_0", type: "platform", label: "الأرضية", x: 0, z: 0, y: 0, width: W, depth: D, height: 0.02, rotationY: 0, color: "#9aa0a6", material: "carpet", text: "", graphic: false, shape: "box", notes: "" });
+    elements.unshift({ id: "platform_0", type: "platform", label: L("الأرضية", "Floor"), x: 0, z: 0, y: 0, width: W, depth: D, height: 0.02, rotationY: 0, color: "#9aa0a6", material: "carpet", text: "", graphic: false, shape: "box", notes: "" });
   }
   const palette = { ...spec.palette };
   (Object.keys(palette) as (keyof typeof palette)[]).forEach((k) => {

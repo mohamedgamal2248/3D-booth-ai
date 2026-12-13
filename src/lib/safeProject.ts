@@ -23,7 +23,7 @@ export function safeProject(raw: unknown): { input: BoothInput; result: Generati
   const provider = (["claude", "meta", "custom"] as const).find((p) => p === r.provider);
   const fitted = sanitizeSpec(spec.data, input);
   // مصادر بنود التكلفة: روابط http(s) أو نص عادي
-  fitted.spec.cost.items = fitted.spec.cost.items.map((i) => ({ ...i, source: /^[a-z][\w+.-]*:/i.test(i.source) && !/^https?:/i.test(i.source) ? "تقدير" : i.source }));
+  fitted.spec.cost.items = fitted.spec.cost.items.map((i) => ({ ...i, source: /^[a-z][\w+.-]*:/i.test(i.source) && !/^https?:/i.test(i.source) ? (input.lang === "en" ? "Estimate" : "تقدير") : i.source }));
   return {
     input,
     result: {

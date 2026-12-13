@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
+import { useLang } from "./LangProvider";
 
 export interface UiMessage {
   id: string;
@@ -12,33 +13,41 @@ export interface UiMessage {
   error?: boolean;
 }
 
-const FIELD_LABELS: Record<string, string> = {
-  companyName: "اسم الشركة",
-  tagline: "الشعار",
-  industry: "المجال",
-  colors: "الألوان",
-  width: "العرض",
-  depth: "العمق",
-  height: "الارتفاع",
-  boothType: "نوع البوث",
-  style: "الأسلوب",
-  features: "المكونات",
-  screensCount: "الشاشات",
-  visitorsCapacity: "الزوار",
-  country: "الدولة",
-  city: "المدينة",
-  eventName: "المعرض",
-  eventDays: "الأيام",
-  budget: "الميزانية",
-  currency: "العملة",
-  notes: "الملاحظات",
+const FIELD_LABELS: Record<string, [string, string]> = {
+  companyName: ["اسم الشركة", "Company"],
+  tagline: ["الشعار", "Tagline"],
+  industry: ["المجال", "Industry"],
+  colors: ["الألوان", "Colors"],
+  width: ["العرض", "Width"],
+  depth: ["العمق", "Depth"],
+  height: ["الارتفاع", "Height"],
+  boothType: ["نوع البوث", "Booth type"],
+  style: ["الأسلوب", "Style"],
+  features: ["المكونات", "Features"],
+  screensCount: ["الشاشات", "Screens"],
+  visitorsCapacity: ["الزوار", "Visitors"],
+  country: ["الدولة", "Country"],
+  city: ["المدينة", "City"],
+  eventName: ["المعرض", "Event"],
+  eventDays: ["الأيام", "Days"],
+  budget: ["الميزانية", "Budget"],
+  currency: ["العملة", "Currency"],
+  notes: ["الملاحظات", "Notes"],
+  tier: ["مستوى التشطيب", "Tier"],
 };
 
-const SUGGESTIONS = [
-  "شركة «نوفا تك» للبرمجيات، بوث ركني 6×4 ارتفاع 4، ألوان أزرق وأبيض، في القاهرة 3 أيام",
-  "عايز بوث فاخر لشركة عقارات، جزيرة 8×8، أسود وذهبي، فيه منطقة اجتماعات و3 شاشات",
-  "بوث بسيط 3×3 لشركة أغذية بميزانية 60 ألف جنيه",
-];
+const SUGGESTIONS = {
+  ar: [
+    "شركة «نوفا تك» للبرمجيات، بوث ركني 6×4 ارتفاع 4، ألوان أزرق وأبيض، في القاهرة 3 أيام",
+    "عايز بوث فاخر لشركة عقارات، جزيرة 8×8، أسود وذهبي، فيه منطقة اجتماعات و3 شاشات",
+    "بوث بسيط 3×3 لشركة أغذية بميزانية 60 ألف جنيه",
+  ],
+  en: [
+    "Nova Tech, a software company: 6×4 corner booth, 4 m high, blue and white, in Dubai for 3 days",
+    "A luxury real-estate booth, 8×8 island, black and gold, with a meeting area and 3 screens",
+    "A simple 3×3 booth for a food brand with a budget of 15,000 USD",
+  ],
+};
 
 interface Props {
   messages: UiMessage[];
@@ -73,6 +82,7 @@ async function shrink(file: File): Promise<string> {
 }
 
 export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuild, onOpenSettings }: Props) {
+  const { t, lang } = useLang();
   const [text, setText] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -87,13 +97,14 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = Math.min(160, ta.scrollHeight) + "px";
+    // لو اللوحة مخفية (موبايل) scrollHeight بيبقى 0: نسيب الارتفاع للـ CSS
+    if (ta.scrollHeight > 0) ta.style.height = Math.min(160, ta.scrollHeight) + "px";
   }, [text]);
 
   const send = () => {
-    const t = text.trim();
-    if ((!t && !images.length) || busy) return;
-    onSend(t, images);
+    const msg = text.trim();
+    if ((!msg && !images.length) || busy) return;
+    onSend(msg, images);
     setText("");
     setImages([]);
   };
@@ -102,8 +113,8 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
     <div className="chat">
       <div className="panel-head">
         <div>
-          <h3>المساعد</h3>
-          <button className="model-chip" onClick={onOpenSettings} title="تغيير الموديل">
+          <h3>{t("المساعد", "Assistant")}</h3>
+          <button className="model-chip" onClick={onOpenSettings} title={t("تغيير الموديل", "Change model")}>
             <span className="dot" /> {modelLabel}
           </button>
         </div>
@@ -115,10 +126,10 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
             <div className="chat-empty-mark">
               <Icon name="sparkles" size={22} />
             </div>
-            <h4>احكي عن شركتك والبوث</h4>
-            <p>اكتب بطريقتك أو ابعت اللوجو وصورة مرجعية، والمساعد هيملا كل البيانات تلقائياً.</p>
+            <h4>{t("احكي عن شركتك والبوث", "Tell us about your company and booth")}</h4>
+            <p>{t("اكتب بطريقتك أو ابعت اللوجو وصورة مرجعية، والمساعد هيملا كل البيانات تلقائياً.", "Describe it in your own words or send your logo and a reference image — the assistant fills in the brief for you.")}</p>
             <div className="suggestions">
-              {SUGGESTIONS.map((s) => (
+              {SUGGESTIONS[lang].map((s) => (
                 <button key={s} onClick={() => onSend(s, [])}>
                   {s}
                 </button>
@@ -131,7 +142,7 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
             {m.images?.length ? (
               <div className="msg-images">
                 {m.images.map((src, i) => (
-                  <img key={i} src={src} alt="مرفق" />
+                  <img key={i} src={src} alt={t("مرفق", "Attachment")} />
                 ))}
               </div>
             ) : null}
@@ -140,7 +151,7 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
               <div className="msg-changed">
                 <Icon name="check" size={13} />
                 {m.changed.map((c) => (
-                  <span key={c}>{FIELD_LABELS[c] ?? c}</span>
+                  <span key={c}>{FIELD_LABELS[c] ? t(...FIELD_LABELS[c]) : c}</span>
                 ))}
               </div>
             ) : null}
@@ -157,7 +168,7 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
 
       {canBuild && messages.length > 0 && (
         <button className="build-inline" onClick={onBuild} disabled={busy}>
-          <Icon name="cube" /> ابني البوث بالبيانات الحالية
+          <Icon name="cube" /> {t("ابني البوث بالبيانات الحالية", "Build the booth with this brief")}
         </button>
       )}
 
@@ -167,7 +178,7 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
             {images.map((src, i) => (
               <div key={i} className="att">
                 <img src={src} alt="" />
-                <button onClick={() => setImages(images.filter((_, j) => j !== i))} aria-label="إزالة">
+                <button onClick={() => setImages(images.filter((_, j) => j !== i))} aria-label={t("إزالة", "Remove")}>
                   <Icon name="x" size={12} />
                 </button>
               </div>
@@ -175,7 +186,7 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
           </div>
         )}
         <div className="composer-row">
-          <button className="icon-btn" onClick={() => fileRef.current?.click()} title="إرفاق صورة أو لوجو" aria-label="إرفاق صورة">
+          <button className="icon-btn" onClick={() => fileRef.current?.click()} title={t("إرفاق صورة أو لوجو", "Attach an image or logo")} aria-label={t("إرفاق صورة", "Attach image")}>
             <Icon name="clip" size={18} />
           </button>
           <input
@@ -196,7 +207,7 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
             ref={taRef}
             rows={1}
             value={text}
-            placeholder="اكتب مواصفات شركتك والبوث…"
+            placeholder={t("اكتب مواصفات شركتك والبوث…", "Describe your company and booth…")}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -205,7 +216,7 @@ export function ChatPanel({ messages, busy, modelLabel, canBuild, onSend, onBuil
               }
             }}
           />
-          <button className="send" onClick={send} disabled={busy || (!text.trim() && !images.length)} aria-label="إرسال">
+          <button className="send" onClick={send} disabled={busy || (!text.trim() && !images.length)} aria-label={t("إرسال", "Send")}>
             <Icon name="send" size={17} />
           </button>
         </div>

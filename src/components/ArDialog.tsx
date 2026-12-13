@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Icon } from "./Icon";
+import { useLang } from "./LangProvider";
 
 /**
  * عرض البوث في الواقع المعزز (AR) بدون أي خدمة خارجية:
@@ -20,6 +21,7 @@ interface Props {
 type Support = { quickLook: boolean; webxr: boolean };
 
 export function ArDialog({ open, onClose, getBooth, onShareLink }: Props) {
+  const { t } = useLang();
   const [support, setSupport] = useState<Support | null>(null);
   const [scale, setScale] = useState<"real" | "model">("real");
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,7 @@ export function ArDialog({ open, onClose, getBooth, onShareLink }: Props) {
 
   const prepared = () => {
     const booth = getBooth();
-    if (!booth) throw new Error("العارض غير جاهز");
+    if (!booth) throw new Error(t("العارض غير جاهز", "The viewer isn’t ready"));
     const g = booth.clone(true);
     // من غير أضواء السبوت (AR بيستخدم إضاءة المكان)
     g.traverse((o) => {
@@ -125,7 +127,7 @@ export function ArDialog({ open, onClose, getBooth, onShareLink }: Props) {
       await renderer.xr.setSession(session);
       const viewer = await session.requestReferenceSpace("viewer");
       const hitSource = await session.requestHitTestSource?.({ space: viewer });
-      if (!hitSource) throw new Error("جهازك مش بيدعم اكتشاف الأرض في AR");
+      if (!hitSource) throw new Error(t("جهازك مش بيدعم اكتشاف الأرض في AR", "Your device doesn’t support floor detection in AR"));
       const r = renderer;
       const sess = session;
       const controller = renderer.xr.getController(0);
@@ -178,45 +180,45 @@ export function ArDialog({ open, onClose, getBooth, onShareLink }: Props) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal ar-modal" role="dialog" aria-modal="true" aria-labelledby="ar-title" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2 id="ar-title">شوف البوث في مكانك (AR)</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="إغلاق">
+          <h2 id="ar-title">{t("شوف البوث في مكانك (AR)", "See the booth in your space (AR)")}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label={t("إغلاق", "Close")}>
             <Icon name="x" />
           </button>
         </div>
         <div className="modal-body">
-          <div className="field-label">الحجم</div>
+          <div className="field-label">{t("الحجم", "Scale")}</div>
           <div className="seg full" style={{ marginBottom: 14 }}>
             <button className={scale === "real" ? "on" : ""} onClick={() => setScale("real")}>
-              الحجم الحقيقي
+              {t("الحجم الحقيقي", "Real size")}
             </button>
             <button className={scale === "model" ? "on" : ""} onClick={() => setScale("model")}>
-              ماكيت 1:20 على الترابيزة
+              {t("ماكيت 1:20 على الترابيزة", "1:20 tabletop model")}
             </button>
           </div>
           {!support ? (
-            <p className="hint">بنشوف إمكانيات جهازك…</p>
+            <p className="hint">{t("بنشوف إمكانيات جهازك…", "Checking your device…")}</p>
           ) : support.quickLook ? (
             <button className="btn primary block" onClick={quickLook} disabled={busy}>
-              <Icon name="ar" /> {busy ? "بنجهّز النموذج…" : "افتح في AR"}
+              <Icon name="ar" /> {busy ? t("بنجهّز النموذج…", "Preparing the model…") : t("افتح في AR", "Open in AR")}
             </button>
           ) : support.webxr ? (
             <button className="btn primary block" onClick={webxr}>
-              <Icon name="ar" /> ابدأ AR — وجّه الكاميرا للأرض واضغط للتثبيت
+              <Icon name="ar" /> {t("ابدأ AR — وجّه الكاميرا للأرض واضغط للتثبيت", "Start AR — point at the floor and tap to place")}
             </button>
           ) : (
             <div className="ar-help">
-              <p>الـ AR بيشتغل على الموبايل: iPhone (Safari) أو Android (Chrome). افتح المشروع على موبايلك بأي طريقة من دول:</p>
+              <p>{t("الـ AR بيشتغل على الموبايل: iPhone (Safari) أو Android (Chrome). افتح المشروع على موبايلك بأي طريقة من دول:", "AR runs on phones: iPhone (Safari) or Android (Chrome). Open the project on your phone in one of these ways:")}</p>
               <ol>
                 <li>
-                  انسخ رابط المشاركة وابعته لموبايلك، وبعدين اضغط <b>AR</b> من هناك.{" "}
+                  {t("انسخ رابط المشاركة وابعته لموبايلك، وبعدين اضغط", "Copy the share link, send it to your phone, then tap")} <b>AR</b> {t("من هناك.", "there.")}{" "}
                   <button className="link-btn" onClick={onShareLink}>
-                    انسخ الرابط
+                    {t("انسخ الرابط", "Copy link")}
                   </button>
                 </li>
                 <li>
-                  أو نزّل ملف USDZ وافتحه على iPhone مباشرة.{" "}
+                  {t("أو نزّل ملف USDZ وافتحه على iPhone مباشرة.", "Or download the USDZ file and open it on an iPhone.")}{" "}
                   <button className="link-btn" onClick={downloadUsdz} disabled={busy}>
-                    {busy ? "جاري التجهيز…" : "تنزيل USDZ"}
+                    {busy ? t("جاري التجهيز…", "Preparing…") : t("تنزيل USDZ", "Download USDZ")}
                   </button>
                 </li>
               </ol>
@@ -227,7 +229,7 @@ export function ArDialog({ open, onClose, getBooth, onShareLink }: Props) {
       </div>
       <div ref={overlay} className="ar-overlay">
         <button className="btn" onClick={() => stopRef.current?.()}>
-          خروج من AR
+          {t("خروج من AR", "Exit AR")}
         </button>
       </div>
     </div>

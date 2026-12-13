@@ -448,3 +448,77 @@ ul.plain { margin: 0; padding-inline-start: 18px; color: var(--ink-2); font-size
 @media (min-width: 1101px) {
   .studio[data-tour="chat"] .col-chat, .studio[data-tour="brief"] .col-side, .studio[data-tour="design"] .col-main { box-shadow: inset 0 0 0 2px var(--ink); }
 }
+
+/* ===== اللغة: نخفي الواجهة لحد ما الإنجليزي يتطبق (ثواني أجزاء) ===== */
+html.lang-pending body { visibility: hidden; }
+
+/* ===== زر اللغة الدائري ===== */
+.lang-btn { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--bg); display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; color: var(--ink); transition: background 0.15s, border-color 0.15s, transform 0.1s; }
+.lang-btn:hover { border-color: var(--ink); background: var(--bg-soft); }
+.lang-btn:active { transform: scale(0.94); }
+.lang-btn:lang(ar) { font-size: 15px; font-weight: 600; }
+
+/* ===== الصور الواقعية ===== */
+.renders .hint { margin: 10px 0 14px; }
+.render-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.render-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.render-opts .seg { flex-wrap: wrap; }
+.render-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.render-card { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; display: flex; flex-direction: column; }
+.render-img { display: block; width: 100%; aspect-ratio: 3 / 2; padding: 0; background: var(--bg-soft); cursor: zoom-in; }
+.render-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.render-card figcaption { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px 12px; font-size: 12.5px; color: var(--muted); }
+.render-card figcaption span { margin-inline-end: auto; }
+.render-card.loading { aspect-ratio: 3 / 2; padding: 12px; }
+.render-card.loading .skeleton { height: 100%; border-radius: 10px; }
+.lightbox { background: rgba(0, 0, 0, 0.82); }
+.lightbox-fig { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: min(1400px, 100%); max-height: 100%; }
+.lightbox-fig img { max-width: 100%; max-height: calc(100dvh - 110px); border-radius: 12px; object-fit: contain; box-shadow: var(--shadow-lg); }
+.lightbox-fig figcaption { display: flex; gap: 8px; }
+.lightbox-fig .btn.ghost { color: #fff; }
+.lightbox-fig .btn.ghost:hover { background: rgba(255, 255, 255, 0.12); }
+
+/* ===== النصوص الإنجليزية: مسافة أحرف أوسع شوية ===== */
+html[lang="en"] body { letter-spacing: 0; }
+html[lang="en"] .tabs button, html[lang="en"] .seg button { letter-spacing: -0.005em; }
+
+/* ===== شاشات الهواتف ===== */
+.tabs { scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+@media (max-width: 1100px) {
+  .topbar { gap: 10px; padding: 0 12px; }
+  .actions { gap: 2px; }
+}
+@media (max-width: 560px) {
+  .hide-xs { display: none !important; }
+  .brand b { display: none; }
+  .topbar { padding: 0 10px; }
+  .btn { padding: 0 12px; }
+  .ar-btn { padding: 0 10px; }
+  .col-main { padding: 10px 10px 32px; }
+  .summary-strip .stat { padding: 10px 12px; }
+  .stat b { font-size: 15px; }
+  .render-controls .btn.primary { width: 100%; }
+  .render-grid { grid-template-columns: minmax(0, 1fr); }
+  .modal-backdrop { padding: 10px; }
+  .modal { border-radius: 16px; max-height: calc(100dvh - 20px); }
+  .pane-nav button { font-size: 13px; gap: 4px; }
+  .lightbox-fig img { max-height: calc(100dvh - 90px); }
+}
+@media (max-width: 380px) {
+  .build-label { display: none; }
+  .build-btn { width: 38px; padding: 0; }
+}
+@media (hover: none) {
+  /* أهداف لمس أكبر على الموبايل */
+  .icon-btn { width: 40px; height: 40px; }
+  .tabs button { min-height: 40px; }
+}
+.modal-body .seg.full + .field-label { margin-top: 18px; }
+/* حقل الشات: ارتفاع أدنى (الحساب بيطلع 0 لو اللوحة كانت مخفية على الموبايل) وتلميح في سطر واحد */
+.composer textarea { min-height: 40px; align-self: center; }
+.composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* التبويبات ما تتضغطش (كانت بتتداخل في الإنجليزي) */
+.tabs button { flex: 0 0 auto; }
+/* تلميح العارض: الإنجليزي أطول، نخفيه بدري عشان ما يغطيش أزرار العارض */
+@media (max-width: 1560px) { html[lang="en"] .vt-hint:not(.walk-hint) { display: none; } }

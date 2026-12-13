@@ -1,10 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaContentBlock, BetaContentBlockParam, BetaMessageParam, BetaTool, BetaToolUnion } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { BoothSpecSchema, type BoothInput, type BoothSpec } from "../schema";
-import { SYSTEM_PROMPT, boothSpecJsonSchema, buildUserPrompt } from "./prompt";
+import { boothSpecJsonSchema, buildUserPrompt, systemPrompt } from "./prompt";
+import { tr, type Lang } from "../i18n";
 import type { ProviderResult, StatusFn } from "./types";
 import type { ChatTurn } from "./chatTypes";
-import { BriefPatchSchema, CHAT_SYSTEM, applyPatch, briefContext, briefPatchJsonSchema, type BriefPatch } from "./chatPrompt";
+import { BriefPatchSchema, applyPatch, briefContext, briefPatchJsonSchema, chatSystem, type BriefPatch } from "./chatPrompt";
 
 export const CLAUDE_DEFAULT_MODEL = "claude-opus-5-5";
 const SUBMIT_TOOL = "submit_booth_design";
@@ -20,6 +21,7 @@ export async function generateWithClaude(
   baseline: BoothSpec,
   opts: { apiKey?: string; model?: string; onStatus: StatusFn },
 ): Promise<ProviderResult> {
+  const L = (ar: string, en: string) => tr(input.lang, ar, en);
   const client = new Anthropic(opts.apiKey ? { apiKey: opts.apiKey } : {});
   const model = opts.model || process.env.BOOTH_AI_MODEL || CLAUDE_DEFAULT_MODEL;
   const research: { title: string; url: string }[] = [];
@@ -49,11 +51,11 @@ export async function generateWithClaude(
   ];
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    opts.onStatus(turn === 0 ? `Claude (${model}) بيحلل البيانات ويبحث عن الأسعار…` : "Claude بيكمل التصميم…");
+    opts.onStatus(turn === 0 ? L(`Claude (${model}) بيحلل البيانات ويبحث عن الأسعار…`, `Claude (${model}) is analysing the brief and researching prices…`) : L("Claude بيكمل التصميم…", "Claude is finishing the design…"));
     const stream = client.beta.messages.stream({
       model,
       max_tokens: 64000,
-      system: SYSTEM_PROMPT,
+      system: systemPrompt(input.lang),
       thinking: { type: "adaptive" },
       output_config: { effort: "high" },
       betas: ["server-side-fallback-2026-07-01"],
@@ -64,19 +66,19 @@ export async function generateWithClaude(
     stream.on("contentBlock", (block: BetaContentBlock) => {
       if (block.type === "server_tool_use" && block.name === "web_search") {
         const q = (block.input as { query?: string })?.query;
-        if (q) opts.onStatus(`بحث: ${q}`);
+        if (q) opts.onStatus(L(`بحث: ${q}`, `Searching: ${q}`));
       } else if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
         for (const r of block.content) {
           if (r.type === "web_search_result" && research.length < 30) research.push({ title: r.title, url: r.url });
         }
       } else if (block.type === "tool_use" && block.name === SUBMIT_TOOL) {
-        opts.onStatus("استلام التصميم والتحقق من المقاسات…");
+        opts.onStatus(L("استلام التصميم والتحقق من المقاسات…", "Receiving the design and checking dimensions…"));
       }
     });
     const msg = await stream.finalMessage();
 
-    if (msg.stop_reason === "refusal") throw new Error("رفض النموذج الطلب");
-    if (msg.stop_reason === "max_tokens") throw new Error("الرد أطول من المسموح (max_tokens)");
+    if (msg.stop_reason === "refusal") throw new Error(L("رفض النموذج الطلب", "The model declined the request"));
+    if (msg.stop_reason === "max_tokens") throw new Error(L("الرد أطول من المسموح (max_tokens)", "The response exceeded the token limit (max_tokens)"));
 
     messages.push({ role: "assistant", content: msg.content });
 
@@ -88,7 +90,7 @@ export async function generateWithClaude(
       if (parsed.success) {
         return { spec: parsed.data, model: msg.model, research };
       }
-      opts.onStatus("تصحيح أخطاء في صيغة التصميم…");
+      opts.onStatus(L("تصحيح أخطاء في صيغة التصميم…", "Fixing format errors in the design…"));
       messages.push({
         role: "user",
         content: [
@@ -109,7 +111,7 @@ export async function generateWithClaude(
     // أنهى بدون استدعاء الأداة: اطلب التسليم
     messages.push({ role: "user", content: `استدعِ الأداة ${SUBMIT_TOOL} الآن بالتصميم الكامل.` });
   }
-  throw new Error("لم يسلّم Claude التصميم بعد عدة محاولات");
+  throw new Error(L("لم يسلّم Claude التصميم بعد عدة محاولات", "Claude did not deliver the design after several attempts"));
 }
 
 /* ------------------------------------------------------------------ */
@@ -134,8 +136,9 @@ function toBlocks(turn: ChatTurn): string | BetaContentBlockParam[] {
 export async function chatWithClaude(
   turns: ChatTurn[],
   brief: BoothInput,
-  opts: { apiKey?: string; model?: string },
+  opts: { apiKey?: string; model?: string; lang?: Lang },
 ): Promise<{ reply: string; patch: BriefPatch; model: string }> {
+  const L = (ar: string, en: string) => tr(opts.lang, ar, en);
   const client = new Anthropic(opts.apiKey ? { apiKey: opts.apiKey } : {});
   const model = opts.model || process.env.BOOTH_AI_MODEL || CLAUDE_DEFAULT_MODEL;
   const tool: BetaTool = {
@@ -154,7 +157,7 @@ export async function chatWithClaude(
     const msg = await client.beta.messages.create({
       model,
       max_tokens: 16000,
-      system: `${CHAT_SYSTEM}\n\n${briefContext(current)}`,
+      system: `${chatSystem(opts.lang)}\n\n${briefContext(current, opts.lang)}`,
       thinking: { type: "adaptive" },
       output_config: { effort: "low" },
       betas: ["server-side-fallback-2026-07-01"],
@@ -163,7 +166,7 @@ export async function chatWithClaude(
       messages,
     });
     servedModel = msg.model;
-    if (msg.stop_reason === "refusal") return { reply: "معلش، مقدرش أساعد في الطلب ده.", patch, model: servedModel };
+    if (msg.stop_reason === "refusal") return { reply: L("معلش، مقدرش أساعد في الطلب ده.", "Sorry, I cannot help with that request."), patch, model: servedModel };
     messages.push({ role: "assistant", content: msg.content });
     const calls = msg.content.filter((b) => b.type === "tool_use" && b.name === "update_brief");
     if (msg.stop_reason !== "tool_use" || !calls.length) {
@@ -172,7 +175,7 @@ export async function chatWithClaude(
         .map((b) => (b as { text: string }).text)
         .join("\n")
         .trim();
-      return { reply: reply || "تمام، حدّثت البيانات.", patch, model: servedModel };
+      return { reply: reply || L("تمام، حدّثت البيانات.", "Done, I have updated the brief."), patch, model: servedModel };
     }
     const results: BetaContentBlockParam[] = [];
     for (const c of calls) {
@@ -194,7 +197,7 @@ export async function chatWithClaude(
     }
     messages.push({ role: "user", content: results });
   }
-  return { reply: "حدّثت البيانات.", patch, model: servedModel };
+  return { reply: L("حدّثت البيانات.", "I have updated the brief."), patch, model: servedModel };
 }
 
 export async function listClaudeModels(apiKey?: string): Promise<string[]> {

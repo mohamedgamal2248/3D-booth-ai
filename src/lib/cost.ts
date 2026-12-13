@@ -1,4 +1,5 @@
 import type { BoothElement, BoothInput, BoothSpec, CostItem } from "./schema";
+import { tr, type Lang } from "./i18n";
 
 /**
  * محرك التكلفة المحلي: أسعار أساسية بالدولار لسوق المعارض (بناء مخصص)،
@@ -33,6 +34,21 @@ const REGIONS: Record<string, Region> = {
 };
 
 const ALIASES: Record<string, string> = {
+  "the uae": "uae",
+  emirates: "uae",
+  "abu dhabi": "uae",
+  riyadh: "saudi arabia",
+  jeddah: "saudi arabia",
+  "saudi-arabia": "saudi arabia",
+  doha: "qatar",
+  cairo: "egypt",
+  türkiye: "turkey",
+  turkiye: "turkey",
+  england: "uk",
+  britain: "uk",
+  "great britain": "uk",
+  america: "usa",
+  "united states of america": "usa",
   مصر: "egypt",
   السعودية: "saudi arabia",
   "المملكة العربية السعودية": "saudi arabia",
@@ -114,8 +130,12 @@ function floorPrice(material: string) {
 /** يبني قائمة التكلفة (BOM) من عناصر البوث */
 export function estimateCost(
   elements: BoothElement[],
-  input: Pick<BoothInput, "width" | "depth" | "country" | "eventDays" | "currency">,
+  input: Pick<BoothInput, "width" | "depth" | "country" | "eventDays" | "currency"> & { lang?: Lang },
 ): BoothSpec["cost"] {
+  const L = (ar: string, en: string) => tr(input.lang, ar, en);
+  const M2 = L("م²", "m²");
+  const PCS = L("قطعة", "pc");
+  const m = L("م", "m");
   const reg = regionFor(input.country);
   const currency = input.currency || reg.currency;
   const fx = currency === reg.currency ? reg.fx : currency === "USD" ? 1 : reg.fx;
@@ -135,89 +155,89 @@ export function estimateCost(
     const q = r2(quantity);
     if (q <= 0) return;
     const unitPrice = p(unitPriceUsd);
-    items.push({ category, item, specification, quantity: q, unit, unitPrice, total: r2(q * unitPrice), purchaseType, source: "تقدير محلي (متوسط سوق المعارض)" });
+    items.push({ category, item, specification, quantity: q, unit, unitPrice, total: r2(q * unitPrice), purchaseType, source: L("تقدير محلي (متوسط سوق المعارض)", "Local estimate (exhibition market average)") });
   };
 
   const by = (t: BoothElement["type"]) => elements.filter((e) => e.type === t);
 
   for (const e of by("platform")) {
     const a = e.width * e.depth;
-    if (e.height >= 0.05) add("flooring", "أرضية مرفوعة (Platform)", `${e.width}×${e.depth} م، ارتفاع ${Math.round(e.height * 100)} سم، هيكل خشبي/معدني`, a, "م²", BASE.raisedFloorM2);
-    const fl = e.material === "vinyl_floor" ? "فينيل" : e.material === "laminate_wood" ? "باركيه HDF" : "موكيت معارض";
-    add("flooring", `تشطيب أرضية: ${fl}`, `${fl} مع تركيب`, a, "م²", floorPrice(e.material));
+    if (e.height >= 0.05) add("flooring", L("أرضية مرفوعة (Platform)", "Raised platform floor"), L(`${e.width}×${e.depth} م، ارتفاع ${Math.round(e.height * 100)} سم، هيكل خشبي/معدني`, `${e.width}×${e.depth} m, ${Math.round(e.height * 100)} cm high, timber/steel frame`), a, M2, BASE.raisedFloorM2);
+    const fl = e.material === "vinyl_floor" ? L("فينيل", "Vinyl") : e.material === "laminate_wood" ? L("باركيه HDF", "HDF laminate") : L("موكيت معارض", "Exhibition carpet");
+    add("flooring", L(`تشطيب أرضية: ${fl}`, `Floor finish: ${fl}`), L(`${fl} مع تركيب`, `${fl}, supplied and installed`), a, M2, floorPrice(e.material));
   }
 
   let graphicM2 = 0;
   for (const e of by("wall")) {
     const a = e.width * e.height;
     const mat = e.material as keyof typeof BASE.wallM2;
-    add("structure", `حائط: ${e.label}`, `${e.width}×${e.height} م، سُمك ${Math.round(e.depth * 100)} سم، ${e.material}`, a, "م²", BASE.wallM2[mat] ?? BASE.wallM2.default);
+    add("structure", L(`حائط: ${e.label}`, `Wall: ${e.label}`), L(`${e.width}×${e.height} م، سُمك ${Math.round(e.depth * 100)} سم، ${e.material}`, `${e.width}×${e.height} m, ${Math.round(e.depth * 100)} cm thick, ${e.material}`), a, M2, BASE.wallM2[mat] ?? BASE.wallM2.default);
     if (e.graphic) graphicM2 += a;
   }
   for (const e of by("header_fascia")) {
-    add("structure", "لوحة هيدر (Fascia)", `${e.width} م طول × ${e.height} م`, e.width, "م طولي", BASE.fasciaPerM);
+    add("structure", L("لوحة هيدر (Fascia)", "Header fascia"), L(`${e.width} م طول × ${e.height} م`, `${e.width} m long × ${e.height} m`), e.width, L("م طولي", "lin. m"), BASE.fasciaPerM);
     if (e.graphic) graphicM2 += e.width * e.height;
   }
   for (const e of by("storage_room")) {
-    add("structure", "غرفة تخزين بباب وقفل", `${e.width}×${e.depth}×${e.height} م`, e.width * e.depth, "م²", BASE.storageM2Floor);
-    add("structure", "باب غرفة التخزين", "باب خشبي مع قفل", 1, "قطعة", BASE.storageDoor);
+    add("structure", L("غرفة تخزين بباب وقفل", "Lockable storage room"), `${e.width}×${e.depth}×${e.height} ${m}`, e.width * e.depth, M2, BASE.storageM2Floor);
+    add("structure", L("باب غرفة التخزين", "Storage room door"), L("باب خشبي مع قفل", "Timber door with lock"), 1, PCS, BASE.storageDoor);
     if (e.graphic) graphicM2 += (e.width + e.depth) * e.height;
   }
-  for (const e of by("column")) add("structure", "عمود ديكوري", `${e.width}×${e.depth}×${e.height} م`, 1, "قطعة", BASE.column);
+  for (const e of by("column")) add("structure", L("عمود ديكوري", "Decorative column"), `${e.width}×${e.depth}×${e.height} ${m}`, 1, PCS, BASE.column);
 
   const counters = by("counter");
-  if (counters.length) add("furniture", "كاونتر استقبال مخصص", counters.map((c) => `${c.width}×${c.depth}×${c.height} م`).join(" + "), counters.length, "قطعة", BASE.counter);
+  if (counters.length) add("furniture", L("كاونتر استقبال مخصص", "Custom reception counter"), counters.map((c) => `${c.width}×${c.depth}×${c.height} ${m}`).join(" + "), counters.length, PCS, BASE.counter);
   counters.forEach((c) => c.graphic && (graphicM2 += c.width * c.height));
 
   const screens = by("screen");
   for (const s of screens) {
     const inch = Math.round(Math.hypot(s.width, s.height) / 0.0254);
-    add("av_equipment", `شاشة ${inch} بوصة (إيجار)`, `${inch}" 4K مع حامل جداري وكابلات، ${days} أيام`, days, "يوم", BASE.screenRentPerDayPerInch * inch, "rent");
+    add("av_equipment", L(`شاشة ${inch} بوصة (إيجار)`, `${inch}" screen (rental)`), L(`${inch}" 4K مع حامل جداري وكابلات، ${days} أيام`, `${inch}" 4K with wall mount and cabling, ${days} days`), days, L("يوم", "day"), BASE.screenRentPerDayPerInch * inch, "rent");
   }
 
   for (const h of by("hanging_sign")) {
     const perim = h.shape === "cylinder" || h.shape === "ring" ? Math.PI * h.width : 2 * (h.width + h.depth);
-    add("graphics", "يافطة معلقة (Hanging sign)", `${h.shape === "ring" ? "دائرية" : "مربعة"} ${h.width} م، ارتفاع ${h.height} م، قماش مطبوع على هيكل ألومنيوم`, perim * h.height, "م²", BASE.hangingSignM2);
-    add("labor", "تعليق اليافطة (Rigging) من سقف القاعة", "خدمة المنظم + نقاط تعليق", 1, "خدمة", BASE.rigging, "service");
+    add("graphics", L("يافطة معلقة (Hanging sign)", "Hanging sign"), L(`${h.shape === "ring" ? "دائرية" : "مربعة"} ${h.width} م، ارتفاع ${h.height} م، قماش مطبوع على هيكل ألومنيوم`, `${h.shape === "ring" ? "Circular" : "Square"} ${h.width} m, ${h.height} m high, printed fabric on aluminium frame`), perim * h.height, M2, BASE.hangingSignM2);
+    add("labor", L("تعليق اليافطة (Rigging) من سقف القاعة", "Sign rigging from the hall ceiling"), L("خدمة المنظم + نقاط تعليق", "Organiser service + rigging points"), 1, L("خدمة", "service"), BASE.rigging, "service");
   }
 
   const shelves = by("shelf");
-  if (shelves.length) add("furniture", "أرفف عرض منتجات", "أرفف MDF مدهونة مع إضاءة LED", shelves.length, "قطعة", BASE.shelf);
+  if (shelves.length) add("furniture", L("أرفف عرض منتجات", "Product display shelves"), L("أرفف MDF مدهونة مع إضاءة LED", "Painted MDF shelving with LED lighting"), shelves.length, PCS, BASE.shelf);
   const tables = by("table");
-  if (tables.length) add("furniture", "طاولة اجتماعات (إيجار)", `${tables.length} طاولة، ${days} أيام`, tables.length * days, "طاولة/يوم", BASE.tableRentDay, "rent");
+  if (tables.length) add("furniture", L("طاولة اجتماعات (إيجار)", "Meeting table (rental)"), L(`${tables.length} طاولة، ${days} أيام`, `${tables.length} table(s), ${days} days`), tables.length * days, L("طاولة/يوم", "table/day"), BASE.tableRentDay, "rent");
   const chairs = by("chair");
-  if (chairs.length) add("furniture", "كراسي (إيجار)", `${chairs.length} كرسي، ${days} أيام`, chairs.length * days, "كرسي/يوم", BASE.chairRentDay, "rent");
+  if (chairs.length) add("furniture", L("كراسي (إيجار)", "Chairs (rental)"), L(`${chairs.length} كرسي، ${days} أيام`, `${chairs.length} chair(s), ${days} days`), chairs.length * days, L("كرسي/يوم", "chair/day"), BASE.chairRentDay, "rent");
   for (const l of by("lightbox")) {
-    add("graphics", "لايت بوكس (Lightbox)", `${l.width}×${l.height} م، إطار ألومنيوم + قماش SEG + LED`, l.width * l.height, "م²", BASE.lightboxM2);
+    add("graphics", L("لايت بوكس (Lightbox)", "Lightbox"), L(`${l.width}×${l.height} م، إطار ألومنيوم + قماش SEG + LED`, `${l.width}×${l.height} m, aluminium frame + SEG fabric + LED`), l.width * l.height, M2, BASE.lightboxM2);
   }
   const plants = by("plant");
-  if (plants.length) add("furniture", "نباتات ديكور (إيجار)", "نباتات صناعية/طبيعية بأصص", plants.length, "قطعة", BASE.plant, "rent");
+  if (plants.length) add("furniture", L("نباتات ديكور (إيجار)", "Decor plants (rental)"), L("نباتات صناعية/طبيعية بأصص", "Artificial/natural potted plants"), plants.length, PCS, BASE.plant, "rent");
   const spots = by("spotlight");
-  if (spots.length) add("lighting", "سبوت لايت LED", "كشافات LED 30W على ذراع", spots.length, "قطعة", BASE.spotlight);
+  if (spots.length) add("lighting", L("سبوت لايت LED", "LED spotlights"), L("كشافات LED 30W على ذراع", "30 W LED arm spotlights"), spots.length, PCS, BASE.spotlight);
   for (const t of by("totem")) {
-    add("structure", "توتم إعلاني", `${t.width}×${t.depth}×${t.height} م`, 1, "قطعة", BASE.totem);
+    add("structure", L("توتم إعلاني", "Branded totem"), `${t.width}×${t.depth}×${t.height} ${m}`, 1, PCS, BASE.totem);
     if (t.graphic) graphicM2 += 2 * (t.width + t.depth) * t.height;
   }
   const br = by("brochure_stand");
-  if (br.length) add("furniture", "ستاند بروشورات", "أكريليك/معدن", br.length, "قطعة", BASE.brochure);
+  if (br.length) add("furniture", L("ستاند بروشورات", "Brochure stand"), L("أكريليك/معدن", "Acrylic/metal"), br.length, PCS, BASE.brochure);
 
-  if (graphicM2 > 0) add("graphics", "طباعة جرافيك كبيرة (Large format)", "طباعة UV/قماش مع تركيب", graphicM2, "م²", BASE.printM2);
+  if (graphicM2 > 0) add("graphics", L("طباعة جرافيك كبيرة (Large format)", "Large-format graphics printing"), L("طباعة UV/قماش مع تركيب", "UV/fabric print, installed"), graphicM2, M2, BASE.printM2);
 
-  add("electrical", "توصيلات كهرباء وإضاءة عامة", "لوحة توزيع + كابلات + مخارج", area, "م²", BASE.electricalM2);
-  add("labor", "تركيب وفك", "فريق نجارة وتركيب (قبل وبعد المعرض)", area, "م²", BASE.installM2, "service");
-  add("logistics", "نقل وتخزين", "نقل من الورشة للمعرض والعودة", 1, "رحلة", BASE.logisticsFlat + BASE.logisticsM2 * area, "service");
+  add("electrical", L("توصيلات كهرباء وإضاءة عامة", "Electrical and general lighting"), L("لوحة توزيع + كابلات + مخارج", "Distribution board + cabling + outlets"), area, M2, BASE.electricalM2);
+  add("labor", L("تركيب وفك", "Installation and dismantling"), L("فريق نجارة وتركيب (قبل وبعد المعرض)", "Carpentry and install crew (before and after the show)"), area, M2, BASE.installM2, "service");
+  add("logistics", L("نقل وتخزين", "Transport and storage"), L("نقل من الورشة للمعرض والعودة", "Workshop-to-venue transport and return"), 1, L("رحلة", "trip"), BASE.logisticsFlat + BASE.logisticsM2 * area, "service");
 
   const production = items.reduce((s, i) => s + i.total, 0);
   items.push({
     category: "design",
-    item: "تصميم ورسومات تنفيذية",
-    specification: "تصميم 3D + رسومات تصنيع + ملفات طباعة",
+    item: L("تصميم ورسومات تنفيذية", "Design and shop drawings"),
+    specification: L("تصميم 3D + رسومات تصنيع + ملفات طباعة", "3D design + fabrication drawings + print files"),
     quantity: 1,
-    unit: "مشروع",
+    unit: L("مشروع", "project"),
     unitPrice: r2(production * BASE.designPercent),
     total: r2(production * BASE.designPercent),
     purchaseType: "service",
-    source: "تقدير محلي",
+    source: L("تقدير محلي", "Local estimate"),
   });
 
   return finalizeCost({
@@ -228,10 +248,10 @@ export function estimateCost(
     taxPercent: reg.vat,
     total: 0,
     assumptions: [
-      "الأسعار تقديرية لمتوسط السوق المحلي وقد تختلف حسب المورد والموسم.",
-      "لا تشمل إيجار المساحة من منظم المعرض إلا لو ذُكر صراحة.",
-      `أسعار الإيجار محسوبة لمدة ${days} أيام.`,
-      `سعر الصرف المستخدم تقريبي (1 USD ≈ ${reg.fx} ${reg.currency}).`,
+      L("الأسعار تقديرية لمتوسط السوق المحلي وقد تختلف حسب المورد والموسم.", "Prices are estimates based on local market averages and may vary by supplier and season."),
+      L("لا تشمل إيجار المساحة من منظم المعرض إلا لو ذُكر صراحة.", "Space rental from the organiser is not included unless stated."),
+      L(`أسعار الإيجار محسوبة لمدة ${days} أيام.`, `Rental prices are calculated for ${days} days.`),
+      L(`سعر الصرف المستخدم تقريبي (1 USD ≈ ${reg.fx} ${reg.currency}).`, `Approximate exchange rate used (1 USD ≈ ${reg.fx} ${reg.currency}).`),
     ],
   });
 }
@@ -269,3 +289,21 @@ export const CATEGORY_LABELS: Record<CostItem["category"], string> = {
   space_rental: "إيجار المساحة",
   other: "أخرى",
 };
+
+export const CATEGORY_LABELS_EN: Record<CostItem["category"], string> = {
+  structure: "Structure & walls",
+  flooring: "Flooring",
+  graphics: "Graphics & print",
+  furniture: "Furniture",
+  av_equipment: "Screens & AV",
+  lighting: "Lighting",
+  electrical: "Electrical",
+  labor: "Labour & installation",
+  logistics: "Logistics",
+  design: "Design",
+  space_rental: "Space rental",
+  other: "Other",
+};
+
+/** أسماء فئات التكلفة باللغة المطلوبة */
+export const categoryLabels = (lang: Lang = "ar") => (lang === "en" ? CATEGORY_LABELS_EN : CATEGORY_LABELS);

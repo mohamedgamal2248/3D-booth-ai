@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BoothSpecSchema, ELEMENT_TYPES, MATERIALS, type BoothInput, type BoothSpec } from "../schema";
 import { regionFor } from "../cost";
+import type { Lang } from "../i18n";
 
 /** JSON Schema لمواصفات البوث (مصدر واحد من Zod) */
 export function boothSpecJsonSchema(): Record<string, unknown> {
@@ -38,6 +39,18 @@ export const SYSTEM_PROMPT = `أنت مصمم بوثات معارض (Exhibition 
 
 اكتب كل النصوص الوصفية (label, conceptSummary, notes, assumptions, fabricationNotes, item, specification) بالعربي.`;
 
+/** تعليمات لغة المخرجات: كل النصوص اللي هتظهر للمستخدم بلغة الواجهة */
+export function outputLanguageRule(lang: Lang = "ar") {
+  return lang === "en"
+    ? "OUTPUT LANGUAGE: English. Write every descriptive text field (title, label, conceptSummary, notes, assumptions, fabricationNotes, item, specification, unit, source) in clear, professional English. Do not use Arabic anywhere in the output."
+    : "لغة المخرجات: العربي. اكتب كل النصوص الوصفية (title, label, conceptSummary, notes, assumptions, fabricationNotes, item, specification, unit) بالعربي.";
+}
+
+/** برومبت النظام حسب اللغة */
+export function systemPrompt(lang: Lang = "ar") {
+  return `${SYSTEM_PROMPT}\n\n${outputLanguageRule(lang)}`;
+}
+
 export function buildUserPrompt(input: BoothInput, baseline: BoothSpec): string {
   const reg = regionFor(input.country);
   const currency = input.currency || reg.currency;
@@ -48,5 +61,7 @@ ${JSON.stringify(input, null, 2)}
 نسبة الضريبة المتوقعة في البلد: ${reg.vat}%
 
 هذا تصميم مبدئي محسوب بالقواعد ومطابق للمقاسات. حسّنه إبداعياً (التوزيع، الألوان، العناصر، التشطيبات) بما يناسب الصناعة والأسلوب والملاحظات، مع الالتزام التام بالمقاسات والقيود:
-${JSON.stringify({ ...baseline, cost: { ...baseline.cost, items: baseline.cost.items.slice(0, 40) } })}`;
+${JSON.stringify({ ...baseline, cost: { ...baseline.cost, items: baseline.cost.items.slice(0, 40) } })}
+
+${outputLanguageRule(input.lang)}`;
 }

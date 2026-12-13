@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { BoothInputSchema, type BoothInput } from "../schema";
+import type { Lang } from "../i18n";
 
 /** الحقول اللي المساعد يقدر يعدّلها (كلها اختيارية) */
-export const BriefPatchSchema = BoothInputSchema.partial().extend({
-  colors: BoothInputSchema.shape.colors.partial().optional(),
-});
+export const BriefPatchSchema = BoothInputSchema.partial()
+  .omit({ lang: true }) // اللغة بتيجي من الواجهة مش من المساعد
+  .extend({
+    colors: BoothInputSchema.shape.colors.partial().optional(),
+  });
 export type BriefPatch = z.infer<typeof BriefPatchSchema>;
 
 export function briefPatchJsonSchema(): Record<string, unknown> {
@@ -37,6 +40,15 @@ export const CHAT_SYSTEM = `أنت "مستشار البوث": خبير تصمي�
 - لما تكون البيانات كفاية، قول للمستخدم إنه يقدر يدوس "ابني البوث".
 - متخترعش أسعار أو تفاصيل مش مطلوبة في الشات؛ التكلفة بتتحسب وقت البناء.`;
 
-export function briefContext(brief: BoothInput) {
-  return `الـ brief الحالي:\n${JSON.stringify(brief)}`;
+/** برومبت الشات حسب لغة الواجهة */
+export function chatSystem(lang: Lang = "ar") {
+  return lang === "en"
+    ? `${CHAT_SYSTEM}
+
+INTERFACE LANGUAGE: English. Always reply in English, and write any free-text fields you set in the brief (tagline if invented, industry, notes, city, eventName) in English unless the user gave them in another language. "A by B" / "AxB" means width = A (frontage) and depth = B.`
+    : CHAT_SYSTEM;
+}
+
+export function briefContext(brief: BoothInput, lang: Lang = "ar") {
+  return lang === "en" ? `Current brief:\n${JSON.stringify(brief)}` : `الـ brief الحالي:\n${JSON.stringify(brief)}`;
 }

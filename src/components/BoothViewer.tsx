@@ -3,6 +3,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as THREE from "three";
 import { clampCenter } from "@/lib/extents";
+import { tr } from "@/lib/i18n";
+import { useLang } from "./LangProvider";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { BoothSpec } from "@/lib/schema";
@@ -14,7 +16,8 @@ export type ViewName = "iso" | "iso2" | "front" | "top" | "left" | "right";
 
 export interface BoothViewerHandle {
   getBooth(): THREE.Group | null;
-  snapshot(view?: ViewName, width?: number, height?: number): string;
+  /** clean: من غير الأبعاد والإنسان والشبكة وبإضاءة نهارية (للصور الواقعية بالـ AI) */
+  snapshot(view?: ViewName, width?: number, height?: number, opts?: { clean?: boolean; format?: "png" | "jpeg" }): string;
   /** فيديو جولة حوالين البوث وجواه (WebM) */
   recordTour(onProgress?: (p: number) => void, seconds?: number): Promise<Blob>;
 }
@@ -93,15 +96,16 @@ function humanFigure() {
   return g;
 }
 
-const VIEWS: [ViewName, string][] = [
-  ["iso", "منظور"],
-  ["front", "أمامي"],
-  ["top", "علوي"],
-  ["left", "يسار"],
-  ["right", "يمين"],
+const VIEWS: [ViewName, string, string][] = [
+  ["iso", "منظور", "3D"],
+  ["front", "أمامي", "Front"],
+  ["top", "علوي", "Top"],
+  ["left", "يسار", "Left"],
+  ["right", "يمين", "Right"],
 ];
 
 export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothViewer({ spec, brand, selectedId, onSelect, onMove, busy, busyText }, ref) {
+  const { t, lang } = useLang();
   const mountRef = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -403,10 +407,10 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
     const { width: W, depth: D, maxHeight: H } = spec.footprint;
     const off = 0.5;
     const k = Math.min(3, Math.max(0.9, Math.max(W, D) / 5));
-    c.helpers.add(dimensionLine(new THREE.Vector3(-W / 2, 0.02, D / 2 + off), new THREE.Vector3(W / 2, 0.02, D / 2 + off), `${W} م`, k, night));
-    c.helpers.add(dimensionLine(new THREE.Vector3(W / 2 + off, 0.02, -D / 2), new THREE.Vector3(W / 2 + off, 0.02, D / 2), `${D} م`, k, night));
+    c.helpers.add(dimensionLine(new THREE.Vector3(-W / 2, 0.02, D / 2 + off), new THREE.Vector3(W / 2, 0.02, D / 2 + off), `${W} ${tr(lang, "م", "m")}`, k, night));
+    c.helpers.add(dimensionLine(new THREE.Vector3(W / 2 + off, 0.02, -D / 2), new THREE.Vector3(W / 2 + off, 0.02, D / 2), `${D} ${tr(lang, "م", "m")}`, k, night));
     const tallest = spec.elements.reduce((m, e) => Math.max(m, e.y + e.height), 0);
-    c.helpers.add(dimensionLine(new THREE.Vector3(-W / 2 - off, 0, -D / 2), new THREE.Vector3(-W / 2 - off, tallest, -D / 2), `${Math.round(tallest * 100) / 100} م`, k, night));
+    c.helpers.add(dimensionLine(new THREE.Vector3(-W / 2 - off, 0, -D / 2), new THREE.Vector3(-W / 2 - off, tallest, -D / 2), `${Math.round(tallest * 100) / 100} ${tr(lang, "م", "m")}`, k, night));
     const limit = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W, H, D)), new THREE.LineDashedMaterial({ color: night ? "#ffffff" : "#0a0a0a", dashSize: 0.2, gapSize: 0.14, transparent: true, opacity: 0.25 }));
     limit.computeLineDistances();
     limit.position.y = H / 2;
@@ -416,7 +420,7 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
     aisle.position.set(0, 0.0008, D / 2 + 1.6);
     aisle.receiveShadow = true;
     c.helpers.add(aisle);
-    const aisleLbl = labelSprite("ممر الزوار", k, night);
+    const aisleLbl = labelSprite(tr(lang, "ممر الزوار", "Visitor aisle"), k, night);
     aisleLbl.position.set(0, 0.25, D / 2 + 2.6);
     c.helpers.add(aisleLbl);
     c.human.position.set(W / 2 + 0.9, 0, D / 2 + 0.9);
@@ -427,7 +431,7 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
       fit("iso", c.camera, c.controls);
       setViewState("iso");
     }
-  }, [spec, brand, night]);
+  }, [spec, brand, night, lang]);
 
   // إطار التحديد
   useEffect(() => {
@@ -459,9 +463,34 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
 
   useImperativeHandle(ref, () => ({
     getBooth: () => ctx.current?.booth ?? null,
-    snapshot(v?: ViewName, width = 1600, height = 1000) {
+    snapshot(v?: ViewName, width = 1600, height = 1000, opts = {}) {
       const c = ctx.current!;
       const prev = { pos: c.camera.position.clone(), target: c.controls.target.clone(), aspect: c.camera.aspect, sel: c.selection.visible };
+      const hemi = c.scene.getObjectByName("hemi") as THREE.HemisphereLight;
+      const sun = c.scene.getObjectByName("sun") as THREE.DirectionalLight;
+      const hallMat = c.hall.material as THREE.MeshStandardMaterial;
+      const look = {
+        helpers: c.helpers.visible,
+        human: c.human.visible,
+        grid: c.grid.visible,
+        bg: c.scene.background,
+        fog: (c.scene.fog as THREE.Fog).color.clone(),
+        hall: hallMat.color.clone(),
+        hemi: hemi.intensity,
+        sun: sun.intensity,
+        exposure: c.renderer.toneMappingExposure,
+      };
+      if (opts.clean) {
+        c.helpers.visible = false;
+        c.human.visible = false;
+        c.grid.visible = false;
+        c.scene.background = new THREE.Color(DAY.bg);
+        (c.scene.fog as THREE.Fog).color.set(DAY.bg);
+        hallMat.color.set(DAY.floor);
+        hemi.intensity = 1.1;
+        sun.intensity = 1.8;
+        c.renderer.toneMappingExposure = 1.0;
+      }
       const size = c.renderer.getSize(new THREE.Vector2());
       const pr = c.renderer.getPixelRatio();
       c.selection.visible = false;
@@ -471,7 +500,18 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
       c.camera.updateProjectionMatrix();
       if (v) fit(v, c.camera, c.controls);
       c.renderer.render(c.scene, c.camera);
-      const url = c.renderer.domElement.toDataURL("image/png");
+      const url = opts.format === "jpeg" ? c.renderer.domElement.toDataURL("image/jpeg", 0.9) : c.renderer.domElement.toDataURL("image/png");
+      if (opts.clean) {
+        c.helpers.visible = look.helpers;
+        c.human.visible = look.human;
+        c.grid.visible = look.grid;
+        c.scene.background = look.bg;
+        (c.scene.fog as THREE.Fog).color.copy(look.fog);
+        hallMat.color.copy(look.hall);
+        hemi.intensity = look.hemi;
+        sun.intensity = look.sun;
+        c.renderer.toneMappingExposure = look.exposure;
+      }
       c.renderer.setPixelRatio(pr);
       c.renderer.setSize(size.x, size.y);
       c.camera.aspect = prev.aspect;
@@ -484,12 +524,12 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
     },
     async recordTour(onProgress, seconds = 14) {
       const c = ctx.current;
-      if (!c) throw new Error("العارض مش جاهز");
-      if (recordingRef.current) throw new Error("فيه تسجيل شغال بالفعل");
+      if (!c) throw new Error(tr(lang, "العارض مش جاهز", "The viewer isn’t ready"));
+      if (recordingRef.current) throw new Error(tr(lang, "فيه تسجيل شغال بالفعل", "A recording is already running"));
       const canvas = c.renderer.domElement;
-      if (typeof MediaRecorder === "undefined" || !canvas.captureStream) throw new Error("المتصفح ده مش بيدعم تسجيل الفيديو");
+      if (typeof MediaRecorder === "undefined" || !canvas.captureStream) throw new Error(tr(lang, "المتصفح ده مش بيدعم تسجيل الفيديو", "This browser can’t record video"));
       const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
-      if (!mime) throw new Error("المتصفح ده مش بيدعم تسجيل الفيديو");
+      if (!mime) throw new Error(tr(lang, "المتصفح ده مش بيدعم تسجيل الفيديو", "This browser can’t record video"));
       const prev = { pos: c.camera.position.clone(), target: c.controls.target.clone(), sel: c.selection.visible, walk: walkRef.current };
       walkRef.current = true; // نوقف OrbitControls أثناء التسجيل
       recordingRef.current = true;
@@ -533,7 +573,7 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
       rec.stop();
       stream.getTracks().forEach((tr) => tr.stop());
       recordingRef.current = false;
-      if (ctx.current !== c) throw new Error("اتقفل العارض أثناء التسجيل");
+      if (ctx.current !== c) throw new Error(tr(lang, "اتقفل العارض أثناء التسجيل", "The viewer closed during recording"));
       walkRef.current = prev.walk;
       c.camera.position.copy(prev.pos);
       c.controls.target.copy(prev.target);
@@ -588,39 +628,39 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
       <div ref={mountRef} className="viewer-canvas" />
       <div className="vt vt-top">
         <div className="seg">
-          {VIEWS.map(([v, l]) => (
+          {VIEWS.map(([v, ar, en]) => (
             <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>
-              {l}
+              {t(ar, en)}
             </button>
           ))}
         </div>
       </div>
       <div className="vt vt-bottom">
-        <button className={`tog ${showDims ? "on" : ""}`} onClick={() => setShowDims(!showDims)} title="الأبعاد">
-          <Icon name="ruler" /> الأبعاد
+        <button className={`tog ${showDims ? "on" : ""}`} onClick={() => setShowDims(!showDims)} title={t("الأبعاد", "Dimensions")}>
+          <Icon name="ruler" /> {t("الأبعاد", "Dimensions")}
         </button>
-        <button className={`tog ${showHuman ? "on" : ""}`} onClick={() => setShowHuman(!showHuman)} title="مقياس إنسان">
-          <Icon name="person" /> المقياس
+        <button className={`tog ${showHuman ? "on" : ""}`} onClick={() => setShowHuman(!showHuman)} title={t("مقياس إنسان", "Human scale")}>
+          <Icon name="person" /> {t("المقياس", "Scale")}
         </button>
-        <button className={`tog ${autoRotate ? "on" : ""}`} onClick={() => setAutoRotate(!autoRotate)} title="دوران">
-          <Icon name="rotate" /> دوران
+        <button className={`tog ${autoRotate ? "on" : ""}`} onClick={() => setAutoRotate(!autoRotate)} title={t("دوران", "Auto-rotate")}>
+          <Icon name="rotate" /> {t("دوران", "Rotate")}
         </button>
-        <button className={`tog ${night ? "on" : ""}`} onClick={() => setNight(!night)} title="إضاءة مسائية">
-          <Icon name="moon" /> مسائي
+        <button className={`tog ${night ? "on" : ""}`} onClick={() => setNight(!night)} title={t("إضاءة مسائية", "Evening lighting")}>
+          <Icon name="moon" /> {t("مسائي", "Night")}
         </button>
-        <button className={`tog ${walk ? "on" : ""}`} onClick={toggleWalk} title="جولة بعين الزائر (W A S D)">
-          <Icon name="walk" /> جولة
+        <button className={`tog ${walk ? "on" : ""}`} onClick={toggleWalk} title={t("جولة بعين الزائر (W A S D)", "Walk through as a visitor (W A S D)")}>
+          <Icon name="walk" /> {t("جولة", "Walk")}
         </button>
       </div>
       {walk ? (
         <>
-          <div className="walk-pad" aria-label="تحكم الجولة">
+          <div className="walk-pad" dir="ltr" aria-label={t("تحكم الجولة", "Walk controls")}>
             {(
               [
-                ["↑", 1, 0, "قدام"],
-                ["←", 0, -1, "شمال"],
-                ["↓", -1, 0, "ورا"],
-                ["→", 0, 1, "يمين"],
+                ["↑", 1, 0, t("قدام", "Forward")],
+                ["←", 0, -1, t("شمال", "Left")],
+                ["↓", -1, 0, t("ورا", "Back")],
+                ["→", 0, 1, t("يمين", "Right")],
               ] as [string, number, number, string][]
             ).map(([l, f, sd, name]) => (
               <button
@@ -634,16 +674,16 @@ export const BoothViewer = forwardRef<BoothViewerHandle, Props>(function BoothVi
               </button>
             ))}
           </div>
-          <div className="vt-hint walk-hint">W A S D أو الأسهم للمشي · اسحب للتلفت</div>
+          <div className="vt-hint walk-hint">{t("W A S D أو الأسهم للمشي · اسحب للتلفت", "W A S D or arrows to walk · drag to look around")}</div>
         </>
       ) : (
-        <div className="vt-hint">اضغط على عنصر لتحديده ثم اسحبه لتحريكه · اسحب للدوران · Scroll للتقريب</div>
+        <div className="vt-hint">{t("اضغط على عنصر لتحديده ثم اسحبه لتحريكه · اسحب للدوران · Scroll للتقريب", "Click an element to select it, then drag to move · drag to orbit · scroll to zoom")}</div>
       )}
 
       {busy && (
         <div className="viewer-busy">
           <div className="pulse" />
-          <span>{busyText || "جاري البناء…"}</span>
+          <span>{busyText || t("جاري البناء…", "Building…")}</span>
         </div>
       )}
     </div>

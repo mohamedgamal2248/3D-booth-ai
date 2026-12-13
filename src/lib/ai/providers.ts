@@ -1,4 +1,5 @@
 import type { AiProvider } from "./types";
+import type { Lang } from "../i18n";
 
 /** إعدادات المزوّدين الجاهزة (آمنة للاستخدام في المتصفح) */
 export interface ProviderPreset {
@@ -50,3 +51,13 @@ export const PROVIDERS: ProviderPreset[] = [
 ];
 
 export const presetFor = (id: AiProvider) => PROVIDERS.find((p) => p.id === id)!;
+
+/** نصوص المزوّدين بالإنجليزي (الاسم والوصف بس) */
+const PROVIDER_EN: Record<AiProvider, { name: string; description: string }> = {
+  claude: { name: "Anthropic Claude", description: "Design + web search for component prices" },
+  meta: { name: "Meta Model API — Muse", description: "Muse models via Chat Completions" },
+  custom: { name: "Compatible provider (OpenAI-compatible)", description: "Any Chat Completions API" },
+};
+
+/** المزوّدين باللغة المطلوبة (نفس شكل PROVIDERS) */
+export const providers = (lang: Lang = "ar"): ProviderPreset[] => (lang === "en" ? PROVIDERS.map((p) => ({ ...p, ...PROVIDER_EN[p.id] })) : PROVIDERS);

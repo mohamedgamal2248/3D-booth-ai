@@ -168,8 +168,9 @@ ${g}
 
 export const ELEVATION_SIDES: ElevationSide[] = ["front", "left", "right", "back"];
 
-/** كل الواجهات في ملف DXF واحد (مم)، الواجهات جنب بعض بمسافة 1.5 م */
-export function elevationsDxf(spec: BoothSpec): string {
+/** كل الواجهات في ملف DXF واحد (مم)، الواجهات جنب بعض بمسافة 1.5 م. نصوص DXF دايماً إنجليزي (ASCII) عشان برامج CAD */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function elevationsDxf(spec: BoothSpec, _lang: "ar" | "en" = "ar"): string {
   const out: string[] = [];
   const f = (n: number) => (Math.round(n * 100) / 100).toString();
   const ascii = (s: string) => s.replace(/[^\x20-\x7e]/g, "").trim() || "-";

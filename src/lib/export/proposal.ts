@@ -1,6 +1,6 @@
 import { CATEGORY_LABELS } from "../cost";
 import type { BoothInput, BoothSpec, CostItem, GenerationResult } from "../schema";
-import { TIER_INFO } from "../variants";
+import { tierInfo } from "../variants";
 import { isSafeImageDataUrl } from "../safeImage";
 import { floorPlanSvg } from "./drawings";
 import { ELEVATION_SIDES, elevationSvg } from "./elevations";
@@ -171,9 +171,10 @@ export function proposalHtml(o: ProposalOptions): string {
   const area = Math.round(spec.footprint.width * spec.footprint.depth * 100) / 100;
   const date = new Date().toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { year: "numeric", month: "long", day: "numeric" });
   const img = (name: string) => o.images.find((i) => i.name.includes(name))?.dataUrl;
-  const hero = img("iso") ?? o.images[0]?.dataUrl;
+  // الصورة الواقعية (لو اتعملت) هي الغلاف، وإلا منظور الـ 3D
+  const hero = img("render-1") ?? img("iso") ?? o.images[0]?.dataUrl;
   const tier = input.tier ?? "balanced";
-  const tierLabel = lang === "ar" ? TIER_INFO[tier].label : tier[0].toUpperCase() + tier.slice(1);
+  const tierLabel = tierInfo(lang)[tier].label;
 
   // الفئات
   const byCat = new Map<CostItem["category"], number>();
@@ -209,7 +210,7 @@ export function proposalHtml(o: ProposalOptions): string {
     )
     .join("");
 
-  const views = ["iso2", "front", "top"].map((n) => img(n)).filter(Boolean) as string[];
+  const views = (img("render-1") ? ["render-2", "iso", "iso2", "front"] : ["iso2", "front", "top"]).map((n) => img(n)).filter(Boolean).slice(0, 3) as string[];
   const elev = ELEVATION_SIDES.map((s) => `<figure class="elev">${inlineSvg(elevationSvg(spec, s, { lang, compact: true }))}</figure>`).join("");
   const budgetLine = input.budget
     ? `<div class="budget ${c.total <= input.budget ? "ok" : "over"}">${t.budget}: ${money(input.budget, c.currency, lang)} — ${c.total <= input.budget ? t.within : t.over}</div>`
@@ -294,7 +295,7 @@ footer{position:absolute;bottom:8mm;inset-inline:16mm;display:flex;justify-conte
     <div><span>${t.type}</span><b>${esc(t.types[input.boothType])}</b></div>
     <div><span>${t.total}</span><b>${money(c.total, c.currency, lang)}</b></div>
   </div>
-  <div class="cover-foot"><span>${[input.city, input.country].filter(Boolean).map(esc).join("، ")}</span><span>${t.prepared} ${date}</span></div>
+  <div class="cover-foot"><span>${[input.city, input.country].filter(Boolean).map(esc).join(lang === "ar" ? "، " : ", ")}</span><span>${t.prepared} ${date}</span></div>
 </section>
 
 <section class="page">
@@ -321,7 +322,7 @@ footer{position:absolute;bottom:8mm;inset-inline:16mm;display:flex;justify-conte
 
 <section class="page">
   <h2>${t.plan}</h2>
-  <div class="plan">${inlineSvg(floorPlanSvg(spec))}</div>
+  <div class="plan">${inlineSvg(floorPlanSvg(spec, lang))}</div>
   ${footer(3)}
 </section>
 

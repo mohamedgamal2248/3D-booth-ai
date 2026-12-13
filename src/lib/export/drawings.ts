@@ -1,6 +1,7 @@
 import type { BoothElement, BoothSpec } from "../schema";
 import { wallTextAnchor } from "../textAnchor";
 import { isSafeImageDataUrl } from "../safeImage";
+import { tr, type Lang } from "../i18n";
 
 /* ------------------------------------------------------------------ */
 /*  DXF (R12 ASCII) — مخطط أرضي + قطع ألواح التصنيع، الوحدة: مم          */
@@ -104,7 +105,8 @@ const SHEET_W = 1220;
 const SHEET_H = 2440;
 
 /** قائمة القطع (Cut list): تقسيم الحوائط والعناصر لألواح قياسية 1220×2440 */
-export function cutList(spec: BoothSpec): PanelPiece[] {
+export function cutList(spec: BoothSpec, lang: Lang = "ar"): PanelPiece[] {
+  const t = (ar: string, en: string) => tr(lang, ar, en);
   const pieces: PanelPiece[] = [];
   const split = (e: BoothElement, part: string, w: number, h: number, t: number) => {
     const cols = Math.ceil(w / SHEET_W);
@@ -125,32 +127,32 @@ export function cutList(spec: BoothSpec): PanelPiece[] {
       H = mm(e.height);
     switch (e.type) {
       case "wall":
-        split(e, "واجهة أمامية", W, H, 18);
-        split(e, "واجهة خلفية", W, H, 18);
+        split(e, t("واجهة أمامية", "Front face"), W, H, 18);
+        split(e, t("واجهة خلفية", "Back face"), W, H, 18);
         break;
       case "storage_room":
-        split(e, "حوائط الغرفة", 2 * (W + D), H, 18);
-        split(e, "سقف", W, D, 12);
+        split(e, t("حوائط الغرفة", "Room walls"), 2 * (W + D), H, 18);
+        split(e, t("سقف", "Ceiling"), W, D, 12);
         break;
       case "counter":
-        split(e, "واجهة", W, H, 18);
-        split(e, "جوانب", D, H, 18);
-        split(e, "جوانب", D, H, 18);
-        split(e, "سطح", W + 60, D + 60, 25);
+        split(e, t("واجهة", "Front"), W, H, 18);
+        split(e, t("جوانب", "Sides"), D, H, 18);
+        split(e, t("جوانب", "Sides"), D, H, 18);
+        split(e, t("سطح", "Top"), W + 60, D + 60, 25);
         break;
       case "header_fascia":
-        split(e, "لوح هيدر", W, H, 10);
+        split(e, t("لوح هيدر", "Header panel"), W, H, 10);
         break;
       case "totem":
       case "column":
-        split(e, "أوجه", 2 * (W + D), H, 12);
+        split(e, t("أوجه", "Faces"), 2 * (W + D), H, 12);
         break;
       case "shelf":
-        split(e, "ظهر", W, H, 18);
-        split(e, "رفوف", W, 4 * D, 18);
+        split(e, t("ظهر", "Back"), W, H, 18);
+        split(e, t("رفوف", "Shelves"), W, 4 * D, 18);
         break;
       case "platform":
-        if (e.height >= 0.05) split(e, "سطح أرضية مرفوعة", W, D, 18);
+        if (e.height >= 0.05) split(e, t("سطح أرضية مرفوعة", "Raised floor deck"), W, D, 18);
         break;
     }
   }
@@ -327,7 +329,8 @@ export function printFiles(spec: BoothSpec, brand: { companyName: string; taglin
 }
 
 /** مخطط أرضي SVG ملوّن بمقياس 1:50 للعرض والطباعة */
-export function floorPlanSvg(spec: BoothSpec): string {
+export function floorPlanSvg(spec: BoothSpec, lang: Lang = "ar"): string {
+  const t = (ar: string, en: string) => tr(lang, ar, en);
   const { width: W, depth: D } = spec.footprint;
   const s = 100; // px لكل متر
   const pad = 120;
@@ -355,14 +358,14 @@ export function floorPlanSvg(spec: BoothSpec): string {
   }
   const dim = `
 <line x1="${X(-W / 2)}" y1="${Y(D / 2) + 40}" x2="${X(W / 2)}" y2="${Y(D / 2) + 40}" stroke="#0b5cff" stroke-width="2"/>
-<text x="${X(0)}" y="${Y(D / 2) + 60}" font-size="16" text-anchor="middle" fill="#0b5cff">${W} م</text>
+<text x="${X(0)}" y="${Y(D / 2) + 60}" font-size="16" text-anchor="middle" fill="#0b5cff">${W} ${t("م", "m")}</text>
 <line x1="${X(W / 2) + 40}" y1="${Y(-D / 2)}" x2="${X(W / 2) + 40}" y2="${Y(D / 2)}" stroke="#0b5cff" stroke-width="2"/>
-<text x="${X(W / 2) + 60}" y="${Y(0)}" font-size="16" fill="#0b5cff" transform="rotate(90 ${X(W / 2) + 60} ${Y(0)})" text-anchor="middle">${D} م</text>
-<text x="${X(0)}" y="${VH - 20}" font-size="16" text-anchor="middle" fill="#666">⬇ ممر الزوار (الواجهة الأمامية)</text>`;
+<text x="${X(W / 2) + 60}" y="${Y(0)}" font-size="16" fill="#0b5cff" transform="rotate(90 ${X(W / 2) + 60} ${Y(0)})" text-anchor="middle">${D} ${t("م", "m")}</text>
+<text x="${X(0)}" y="${VH - 20}" font-size="16" text-anchor="middle" fill="#666">⬇ ${t("ممر الزوار (الواجهة الأمامية)", "Visitor aisle (front)")}</text>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${VW}" height="${VH}" viewBox="0 0 ${VW} ${VH}" font-family="Tahoma, Arial, sans-serif" direction="rtl">
+<svg xmlns="http://www.w3.org/2000/svg" width="${VW}" height="${VH}" viewBox="0 0 ${VW} ${VH}" font-family="Tahoma, Arial, sans-serif" direction="${lang === "ar" ? "rtl" : "ltr"}">
 <rect width="100%" height="100%" fill="#fff"/>
-<text x="${VW / 2}" y="40" font-size="22" font-weight="bold" text-anchor="middle">${esc(spec.title)} — مخطط أرضي</text>
+<text x="${VW / 2}" y="40" font-size="22" font-weight="bold" text-anchor="middle">${esc(spec.title)} — ${t("مخطط أرضي", "Floor plan")}</text>
 ${shapes}${dim}
 </svg>`;
 }

@@ -9,6 +9,9 @@ import { Icon } from "@/components/Icon";
 import { Inspector } from "@/components/Inspector";
 const ArDialog = dynamic(() => import("@/components/ArDialog").then((m) => m.ArDialog), { ssr: false });
 import { Tour } from "@/components/Tour";
+import { useLang } from "@/components/LangProvider";
+import { localeOf, type Lang } from "@/lib/i18n";
+import type { RenderMood } from "@/lib/ai/image";
 import { DEFAULT_SETTINGS, SettingsDialog, providerLabel, providerPayload, type AiSettings } from "@/components/SettingsDialog";
 import type { BoothViewerHandle } from "@/components/BoothViewer";
 import type { AiProvider } from "@/lib/ai/types";
@@ -17,11 +20,11 @@ import { floorPlanDxf, floorPlanSvg, printFiles } from "@/lib/export/drawings";
 import { ELEVATION_LABELS, ELEVATION_SIDES, elevationSvg, elevationsDxf } from "@/lib/export/elevations";
 import { proposalHtml, type ProposalLang } from "@/lib/export/proposal";
 import { findUrl } from "@/lib/brand";
-import { TIER_INFO, VARIANT_TIERS, tierInput } from "@/lib/variants";
+import { VARIANT_TIERS, tierInfo, tierInput } from "@/lib/variants";
 import { downloadBlob } from "@/lib/download";
 // أدوات التصدير (فيها three.js exporters) بتتحمّل وقت الاستخدام بس
 const exporters = () => import("@/lib/export/package");
-import { bomCsv, formatMoney, reportHtml } from "@/lib/export/report";
+import { bomCsv, reportHtml } from "@/lib/export/report";
 import { generateRulesSpec } from "@/lib/generator";
 import { BoothInputSchema, type BoothElement, type BoothInput, type BoothSpec, type GenerationResult, type Tier } from "@/lib/schema";
 import { decodeProject, encodeProject } from "@/lib/share";
@@ -29,8 +32,8 @@ import { safeProject } from "@/lib/safeProject";
 import { clampCenter, halfExtents } from "@/lib/extents";
 import { isSafeImageDataUrl } from "@/lib/safeImage";
 import { analyzeDesign, autoFixOverlaps, findFreeSpot, heatmapSvg } from "@/lib/analysis";
-import { LIBRARY, type LibraryItem } from "@/lib/library";
-import { EMPTY_REVIEW, REVIEW_STATUS, commentsToNotes, safeReview, type Review } from "@/lib/review";
+import { library, type LibraryItem } from "@/lib/library";
+import { EMPTY_REVIEW, commentsToNotes, reviewStatus, safeReview, type Review } from "@/lib/review";
 import type { BrandAssets } from "@/lib/three/textures";
 
 const BoothViewer = dynamic(() => import("@/components/BoothViewer").then((m) => m.BoothViewer), {
@@ -42,10 +45,10 @@ const BoothViewer = dynamic(() => import("@/components/BoothViewer").then((m) =>
   ),
 });
 
-const DEFAULT_INPUT: BoothInput = {
+const defaultInput = (lang: Lang): BoothInput => ({
   companyName: "Nova Tech",
   tagline: "Smart solutions for a better future",
-  industry: "تكنولوجيا",
+  industry: lang === "en" ? "Technology" : "تكنولوجيا",
   colors: { primary: "#111111", secondary: "#f5f5f5", accent: "#8a8a8a" },
   width: 6,
   depth: 4,
@@ -57,13 +60,31 @@ const DEFAULT_INPUT: BoothInput = {
   screensCount: 2,
   visitorsCapacity: 12,
   country: "Egypt",
-  city: "القاهرة",
+  city: lang === "en" ? "Cairo" : "القاهرة",
   eventName: "",
   eventDays: 3,
   budget: 0,
   currency: "",
   notes: "",
-};
+  lang,
+});
+const DEFAULT_INPUT = defaultInput("ar");
+
+/** تنسيق المبالغ حسب لغة الواجهة */
+function money(n: number, currency: string, lang: Lang) {
+  try {
+    return new Intl.NumberFormat(localeOf(lang), { style: "currency", currency, maximumFractionDigits: 0 }).format(n);
+  } catch {
+    return `${Math.round(n).toLocaleString(localeOf(lang))} ${currency}`;
+  }
+}
+
+interface RenderShot {
+  id: string;
+  url: string;
+  mood: RenderMood;
+  at: string;
+}
 
 interface Version {
   id: string;
@@ -77,9 +98,9 @@ const LS_SETTINGS = "booth-ai:settings";
 const LS_PROJECT = "booth-ai:project";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const timeLabel = () => new Date().toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+const timeLabel = (lang: Lang) => new Date().toLocaleTimeString(localeOf(lang), { hour: "2-digit", minute: "2-digit" });
 
-type BottomTab = "cost" | "review" | "analysis" | "variants" | "elements" | "plan" | "files" | "versions";
+type BottomTab = "cost" | "renders" | "review" | "analysis" | "variants" | "elements" | "plan" | "files" | "versions";
 
 interface Variant {
   tier: Tier;
@@ -92,6 +113,19 @@ interface Variant {
 type Pane = "chat" | "design" | "brief";
 
 export default function Studio() {
+  const { t, lang, setLang } = useLang();
+  const fmt = useCallback((n: number, cur: string) => money(n, cur, lang), [lang]);
+  /** هيدرز كل طلبات الـ API (لغة رسائل الأخطاء) */
+  const jsonHeaders = { "Content-Type": "application/json", "X-Lang": lang };
+  const [renders, setRenders] = useState<RenderShot[]>([]);
+  const [renderBusy, setRenderBusy] = useState(false);
+  const [renderMood, setRenderMood] = useState<RenderMood>("hall");
+  const [renderView, setRenderView] = useState<"current" | "iso" | "iso2" | "front">("current");
+  const [renderOpen, setRenderOpen] = useState<RenderShot | null>(null);
+  const touched = useRef(false);
+  const tiers = useMemo(() => tierInfo(lang), [lang]);
+  const reviewLabels = useMemo(() => reviewStatus(lang), [lang]);
+  const libItems = useMemo(() => library(lang), [lang]);
   const [input, setInput] = useState<BoothInput>(DEFAULT_INPUT);
   const [resultInput, setResultInput] = useState<BoothInput>(DEFAULT_INPUT);
   const [result, setResult] = useState<GenerationResult>(() => ({ spec: generateRulesSpec(DEFAULT_INPUT), source: "rules", warnings: [], research: [] }));
@@ -150,7 +184,7 @@ export default function Studio() {
       if (hash) {
         const raw = await decodeProject(hash);
         const p = safeProject(raw);
-        if (!p) notify("رابط المشاركة غير صالح");
+        if (!p) notify(t("رابط المشاركة غير صالح", "Invalid share link"));
         if (p) {
           const inp = p.input;
           setInput(inp);
@@ -159,7 +193,8 @@ export default function Studio() {
           const rv = safeReview(raw?.review);
           setReview(rv);
           if (rv.comments.length || rv.status !== "draft") setTab("review");
-          notify("تم فتح المشروع المشارك");
+          touched.current = true;
+          notify(t("تم فتح المشروع المشارك", "Shared project opened"));
           history.replaceState(null, "", location.pathname);
           setLoaded(true);
           return;
@@ -169,6 +204,7 @@ export default function Studio() {
         const saved = JSON.parse(localStorage.getItem(LS_PROJECT) || "null");
         const proj = saved && safeProject({ input: saved.resultInput ?? saved.input, result: saved.result });
         if (proj) {
+          touched.current = true;
           setInput(BoothInputSchema.parse(saved.input));
           setResultInput(proj.input);
           setResult(proj.result);
@@ -227,12 +263,24 @@ export default function Studio() {
     setSettingsOpen(false);
     const toStore = s.remember ? s : { ...s, configs: Object.fromEntries(Object.entries(s.configs).map(([k, c]) => [k, { ...c, apiKey: "" }])) };
     localStorage.setItem(LS_SETTINGS, JSON.stringify(toStore));
-    notify("تم حفظ الإعدادات");
+    notify(t("تم حفظ الإعدادات", "Settings saved"));
   };
+
+  // أول زيارة (مفيش مشروع محفوظ): التصميم الافتراضي بلغة الواجهة
+  useEffect(() => {
+    if (!loaded || touched.current || resultInput.lang === lang) return;
+    if (past.length || versions.length || messages.length) return;
+    const d = defaultInput(lang);
+    setInput(d);
+    setResultInput(d);
+    setResult({ spec: generateRulesSpec(d), source: "rules", warnings: [], research: [] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, lang]);
 
   /* ---------------- التعديل على التصميم (مع تراجع/إعادة) ---------------- */
   const commitSpec = useCallback(
     (next: BoothSpec) => {
+      touched.current = true;
       setPast((p) => [...p.slice(-49), result.spec]);
       setFuture([]);
       if (result.source === "rules") next = { ...next, cost: estimateCost(next.elements, resultInput) };
@@ -301,7 +349,7 @@ export default function Studio() {
   const duplicateSelected = () => {
     if (!selected) return;
     const id = `${selected.type}_${uid()}`;
-    commitSpec({ ...spec, elements: [...spec.elements, { ...selected, id, label: selected.label + " (نسخة)", x: r2(selected.x + 0.3), z: r2(selected.z + 0.3) }] });
+    commitSpec({ ...spec, elements: [...spec.elements, { ...selected, id, label: selected.label + t(" (نسخة)", " (copy)"), x: r2(selected.x + 0.3), z: r2(selected.z + 0.3) }] });
     setSelectedId(id);
   };
   const addElement = (item: LibraryItem) => {
@@ -311,13 +359,13 @@ export default function Studio() {
     commitSpec({ ...spec, elements: [...spec.elements, el] });
     setSelectedId(el.id);
     setSideTab("element");
-    notify(`اتضاف ${item.label} — اسحبه في الـ 3D لمكانه`);
+    notify(t(`اتضاف ${item.label} — اسحبه في الـ 3D لمكانه`, `${item.label} added — drag it into place in 3D`));
   };
   const fixOverlaps = () => {
-    const f = autoFixOverlaps(spec);
-    if (!f.moved.length) return notify("مفيش تداخل يتصلّح تلقائياً");
+    const f = autoFixOverlaps(spec, lang);
+    if (!f.moved.length) return notify(t("مفيش تداخل يتصلّح تلقائياً", "No overlaps to fix automatically"));
     commitSpec(f.spec);
-    notify(`اتحركت ${f.moved.length} عناصر لفصل التداخل`);
+    notify(t(`اتحركت ${f.moved.length} عناصر لفصل التداخل`, `Moved ${f.moved.length} elements to separate overlaps`));
   };
   const addComment = () => {
     const text = draftComment.trim();
@@ -325,13 +373,13 @@ export default function Studio() {
     setReview((r) => ({
       ...r,
       status: r.status === "approved" ? "changes" : r.status,
-      comments: [...r.comments, { id: uid(), elementId: selected?.id ?? null, elementLabel: selected?.label ?? "", text: text.slice(0, 1000), author: r.reviewer, at: new Date().toLocaleString("ar-EG", { dateStyle: "short", timeStyle: "short" }), resolved: false }],
+      comments: [...r.comments, { id: uid(), elementId: selected?.id ?? null, elementLabel: selected?.label ?? "", text: text.slice(0, 1000), author: r.reviewer, at: new Date().toLocaleString(localeOf(lang), { dateStyle: "short", timeStyle: "short" }), resolved: false }],
     }));
     setDraftComment("");
   };
   const applyComments = () => {
-    const notes = commentsToNotes(review.comments);
-    if (!notes) return notify("مفيش تعليقات مفتوحة");
+    const notes = commentsToNotes(review.comments, lang);
+    if (!notes) return notify(t("مفيش تعليقات مفتوحة", "No open comments"));
     const base = validInput();
     if (!base) return;
     const next = { ...base, notes: `${base.notes ? base.notes + "\n\n" : ""}${notes}`.slice(0, 2000) };
@@ -342,7 +390,7 @@ export default function Studio() {
   const recalcCost = () => {
     commitSpec({ ...spec, cost: estimateCost(spec.elements, resultInput) });
     setCostStale(false);
-    notify("تم تحديث التكلفة حسب التعديلات");
+    notify(t("تم تحديث التكلفة حسب التعديلات", "Cost updated to match your edits"));
   };
 
   // اختصارات الكيبورد
@@ -383,21 +431,27 @@ export default function Studio() {
 
   /* ---------------- الشات ---------------- */
   async function sendChat(text: string, images: string[]) {
+    touched.current = true;
     const userMsg: UiMessage = { id: uid(), role: "user", text, images };
     const next = [...messages, userMsg];
     setMessages(next);
     setChatBusy(true);
-    let brief = input;
+    let brief: BoothInput = { ...input, lang };
     const site = findUrl(text);
     if (site) {
       const got = await importBrand(site);
-      if (got) brief = { ...input, ...got.patch };
+      if (got) brief = { ...brief, ...got.patch };
       setMessages((m) => [
         ...m,
         {
           id: uid(),
           role: "assistant",
-          text: got ? `سحبت الهوية من ${site}: ${[got.patch.companyName && "الاسم", got.patch.tagline && "الشعار", got.patch.colors && "الألوان", got.logo && "اللوجو"].filter(Boolean).join("، ")}.` : `ما قدرتش أفتح ${site}، كمّل بالكلام وأنا أملا البيانات.`,
+          text: got
+            ? t(
+                `سحبت الهوية من ${site}: ${[got.patch.companyName && "الاسم", got.patch.tagline && "الشعار", got.patch.colors && "الألوان", got.logo && "اللوجو"].filter(Boolean).join("، ")}.`,
+                `Imported the brand from ${site}: ${[got.patch.companyName && "name", got.patch.tagline && "tagline", got.patch.colors && "colors", got.logo && "logo"].filter(Boolean).join(", ")}.`,
+              )
+            : t(`ما قدرتش أفتح ${site}، كمّل بالكلام وأنا أملا البيانات.`, `Couldn't open ${site} — keep describing it and I'll fill in the brief.`),
           changed: got ? Object.keys(got.patch) : undefined,
         },
       ]);
@@ -405,8 +459,9 @@ export default function Studio() {
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: jsonHeaders,
         body: JSON.stringify({
+          lang,
           brief,
           provider: providerPayload(settings),
           messages: next.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, text: m.text, images: m.images })),
@@ -414,7 +469,7 @@ export default function Studio() {
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
-      setInput(j.brief);
+      setInput({ ...j.brief, lang });
       if (j.changed?.length) {
         setFlash(new Set(j.changed));
         window.setTimeout(() => setFlash(new Set()), 2200);
@@ -424,7 +479,7 @@ export default function Studio() {
       if (images.length && !logo && /لوجو|شعار|logo/i.test(text) && isSafeImageDataUrl(images[0])) setLogo(images[0]);
       setMessages((m) => [...m, { id: uid(), role: "assistant", text: j.reply, changed: j.changed }]);
     } catch (e) {
-      setMessages((m) => [...m, { id: uid(), role: "assistant", text: `حصلت مشكلة: ${e instanceof Error ? e.message : e}`, error: true }]);
+      setMessages((m) => [...m, { id: uid(), role: "assistant", text: `${t("حصلت مشكلة", "Something went wrong")}: ${e instanceof Error ? e.message : e}`, error: true }]);
     } finally {
       setChatBusy(false);
     }
@@ -435,8 +490,8 @@ export default function Studio() {
   async function generateOnce(inp: BoothInput, onStatus: (m: string) => void): Promise<GenerationResult> {
     const res = await fetch("/api/generate", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: inp, provider: providerPayload(settings) }),
+      headers: jsonHeaders,
+      body: JSON.stringify({ lang, input: { ...inp, lang }, provider: providerPayload(settings) }),
     });
     if (!res.ok || !res.body) {
       const j = await res.json().catch(() => ({}));
@@ -461,34 +516,35 @@ export default function Studio() {
         else if (ev.type === "error") throw new Error(ev.message);
       }
     }
-    if (!final) throw new Error("لم يصل التصميم");
+    if (!final) throw new Error(t("لم يصل التصميم", "The design was not received"));
     return final;
   }
 
   function applyResult(done: GenerationResult, inp: BoothInput, label?: string) {
+    touched.current = true;
     setPast((p) => [...p.slice(-49), result.spec]);
     setFuture([]);
     setResult(done);
     setResultInput(inp);
     setCostStale(false);
     select(null);
-    setVersions((v) => [{ id: uid(), at: timeLabel(), label: label ?? `${inp.width}×${inp.depth} · ${done.source === "ai" ? done.model : "محلي"}`, input: inp, result: done }, ...v].slice(0, 12));
+    setVersions((v) => [{ id: uid(), at: timeLabel(lang), label: label ?? `${inp.width}×${inp.depth} · ${done.source === "ai" ? done.model : t("محلي", "local")}`, input: inp, result: done }, ...v].slice(0, 12));
   }
 
   const validInput = () => {
     const parsed = BoothInputSchema.safeParse(input);
     if (!parsed.success) {
-      notify("راجع البيانات: " + parsed.error.issues.map((i) => i.path.join(".")).join("، "));
+      notify(t("راجع البيانات: ", "Check the brief: ") + parsed.error.issues.map((i) => i.path.join(".")).join(t("، ", ", ")));
       return null;
     }
-    return parsed.data;
+    return { ...parsed.data, lang };
   };
 
   async function build(override?: BoothInput) {
-    const inp = override ?? validInput();
+    const inp = override ? { ...override, lang } : validInput();
     if (!inp) return;
     setBuilding(true);
-    setBuildLog(["بدء البناء…"]);
+    setBuildLog([t("بدء البناء…", "Starting build…")]);
     setPane("design");
     select(null);
     try {
@@ -499,11 +555,14 @@ export default function Studio() {
         {
           id: uid(),
           role: "assistant",
-          text: `✓ البوث اتبنى: ${done.spec.elements.length} عنصر، التكلفة التقديرية ${formatMoney(done.spec.cost.total, done.spec.cost.currency)}.${done.warnings.length ? `\n${done.warnings[0]}` : ""}\nتقدر تضغط على أي عنصر في الـ 3D وتعدّله، أو تطلب مني تغييرات وتبني تاني.`,
+          text: t(
+            `✓ البوث اتبنى: ${done.spec.elements.length} عنصر، التكلفة التقديرية ${fmt(done.spec.cost.total, done.spec.cost.currency)}.${done.warnings.length ? `\n${done.warnings[0]}` : ""}\nتقدر تضغط على أي عنصر في الـ 3D وتعدّله، أو تطلب مني تغييرات وتبني تاني.`,
+            `✓ Booth built: ${done.spec.elements.length} elements, estimated cost ${fmt(done.spec.cost.total, done.spec.cost.currency)}.${done.warnings.length ? `\n${done.warnings[0]}` : ""}\nClick any element in 3D to edit it, or ask me for changes and build again.`,
+          ),
         },
       ]);
     } catch (e) {
-      notify(`فشل البناء: ${e instanceof Error ? e.message : e}`);
+      notify(`${t("فشل البناء", "Build failed")}: ${e instanceof Error ? e.message : e}`);
     } finally {
       setBuilding(false);
     }
@@ -513,7 +572,7 @@ export default function Studio() {
   async function buildVariants() {
     const inp = validInput();
     if (!inp) return;
-    const list: Variant[] = VARIANT_TIERS.map((t) => ({ tier: t, input: tierInput(inp, t), status: "loading" }));
+    const list: Variant[] = VARIANT_TIERS.map((tier) => ({ tier, input: { ...tierInput(inp, tier), lang }, status: "loading" }));
     setVariants(list);
     setVariantsBusy(true);
     setTab("variants");
@@ -531,20 +590,20 @@ export default function Studio() {
       }),
     );
     setVariantsBusy(false);
-    notify("البدائل جاهزة للمقارنة");
+    notify(t("البدائل جاهزة للمقارنة", "Variants are ready to compare"));
   }
 
   function openVariant(v: Variant) {
     if (!v.result) return;
-    applyResult(v.result, v.input, `بديل ${TIER_INFO[v.tier].label} · ${v.result.source === "ai" ? v.result.model : "محلي"}`);
+    applyResult(v.result, v.input, `${t("بديل", "Variant")} ${tiers[v.tier].label} · ${v.result.source === "ai" ? v.result.model : t("محلي", "local")}`);
     setInput(v.input);
-    notify(`تم فتح البديل ${TIER_INFO[v.tier].label}`);
+    notify(t(`تم فتح البديل ${tiers[v.tier].label}`, `Opened the ${tiers[v.tier].label} variant`));
   }
 
   /* ---------------- استيراد الهوية من موقع الشركة ---------------- */
   async function importBrand(url: string): Promise<{ patch: Partial<BoothInput>; logo: boolean } | null> {
     try {
-      const res = await fetch("/api/brand", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+      const res = await fetch("/api/brand", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ url, lang }) });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
       const patch: Partial<BoothInput> = {};
@@ -557,10 +616,10 @@ export default function Studio() {
       setFlash(new Set(changed));
       window.setTimeout(() => setFlash(new Set()), 2200);
       setSideTab("brief");
-      notify(`تم استيراد هوية ${j.companyName || "الشركة"}${j.logo ? " مع اللوجو" : ""}`);
+      notify(t(`تم استيراد هوية ${j.companyName || "الشركة"}${j.logo ? " مع اللوجو" : ""}`, `Imported the brand of ${j.companyName || "the company"}${j.logo ? " with logo" : ""}`));
       return { patch, logo: !!j.logo };
     } catch (e) {
-      notify(`تعذّر الاستيراد: ${e instanceof Error ? e.message : e}`);
+      notify(`${t("تعذّر الاستيراد", "Import failed")}: ${e instanceof Error ? e.message : e}`);
       return null;
     }
   }
@@ -571,9 +630,9 @@ export default function Studio() {
       const code = await encodeProject({ input: resultInput, result, review });
       const url = `${location.origin}${location.pathname}#p=${code}`;
       await navigator.clipboard.writeText(url).catch(() => {});
-      notify(url.length > 60000 ? "الرابط طويل جداً — استخدم حزمة المشروع بدلاً منه" : "تم نسخ رابط المشاركة");
+      notify(url.length > 60000 ? t("الرابط طويل جداً — استخدم حزمة المشروع بدلاً منه", "The link is too long — use the project package instead") : t("تم نسخ رابط المشاركة", "Share link copied"));
     } catch {
-      notify("المتصفح ده مش بيدعم إنشاء الرابط");
+      notify(t("المتصفح ده مش بيدعم إنشاء الرابط", "This browser cannot create the link"));
     }
   }
 
@@ -585,64 +644,114 @@ export default function Studio() {
       await new Promise((r) => setTimeout(r, 30));
       await fn();
     } catch (e) {
-      notify(`فشل التصدير: ${e instanceof Error ? e.message : e}`);
+      notify(`${t("فشل التصدير", "Export failed")}: ${e instanceof Error ? e.message : e}`);
     } finally {
       setExporting(null);
     }
   }
   /** ملف العرض: بيفتح في تبويب جديد جاهز للطباعة / الحفظ PDF */
-  function openProposal(lang: ProposalLang) {
+  function openProposal(pl: ProposalLang) {
     const w = window.open("", "_blank");
     try {
-      const html = proposalHtml({ spec, input: resultInput, result, images: snapshots(), logo, lang, autoPrint: false });
+      // الصور الواقعية (لو موجودة) بتدخل ملف العرض قبل لقطات الـ 3D
+      const images = [...renders.slice(0, 2).map((r, i) => ({ name: `render-${i + 1}`, dataUrl: r.url })), ...snapshots()];
+      const html = proposalHtml({ spec, input: resultInput, result, images, logo, lang: pl, autoPrint: false });
       const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
       if (w) w.location.href = url;
-      else downloadBlob(new Blob([html], { type: "text/html" }), `${slug}-proposal-${lang}.html`);
+      else downloadBlob(new Blob([html], { type: "text/html" }), `${slug}-proposal-${pl}.html`);
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (e) {
       w?.close();
-      notify(`تعذّر إنشاء ملف العرض: ${e instanceof Error ? e.message : e}`);
+      notify(`${t("تعذّر إنشاء ملف العرض", "Could not create the proposal")}: ${e instanceof Error ? e.message : e}`);
     }
   }
+
+  /* ---------------- صور واقعية بالذكاء الاصطناعي (muse-image-1.0) ---------------- */
+  async function makeRender() {
+    const v = viewer.current;
+    if (!v || renderBusy) return;
+    setRenderBusy(true);
+    try {
+      // لقطة نضيفة بدون خطوط المقاسات والمجسم البشري
+      const image = v.snapshot(renderView === "current" ? undefined : renderView, 1536, 1024, { clean: true, format: "jpeg" });
+      const cfg = settings.configs.meta;
+      const res = await fetch("/api/render", {
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          lang,
+          image,
+          mood: renderMood,
+          apiKey: cfg.apiKey || undefined,
+          booth: {
+            companyName: resultInput.companyName,
+            industry: resultInput.industry,
+            eventName: resultInput.eventName,
+            boothType: resultInput.boothType,
+            style: resultInput.style,
+            width: spec.footprint.width,
+            depth: spec.footprint.depth,
+            height: spec.footprint.maxHeight,
+            colors: resultInput.colors,
+          },
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || typeof j.image !== "string" || !/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(j.image)) throw new Error(j.error || `HTTP ${res.status}`);
+      const shot = { id: uid(), url: j.image as string, mood: renderMood, at: timeLabel(lang) };
+      setRenders((r) => [shot, ...r].slice(0, 8));
+      setRenderOpen(shot);
+      notify(t("الصورة الواقعية جاهزة", "Realistic render ready"));
+    } catch (e) {
+      notify(`${t("تعذّر إنشاء الصورة", "Render failed")}: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setRenderBusy(false);
+    }
+  }
+  const renderExt = (u: string) => (u.startsWith("data:image/png") ? "png" : u.startsWith("data:image/jpeg") ? "jpg" : "webp");
+  const saveRender = (r: RenderShot) =>
+    fetch(r.url)
+      .then((x) => x.blob())
+      .then((b) => downloadBlob(b, `${slug}-render-${r.mood}-${r.id}.${renderExt(r.url)}`));
   const downloads: { icon: string; label: string; desc: string; act: () => Promise<void> | void; main?: boolean }[] = [
     {
       icon: "layers",
-      label: "حزمة المشروع الكاملة",
-      desc: "3D + تصنيع + طباعة + تكلفة + صور (ZIP)",
+      label: t("حزمة المشروع الكاملة", "Full project package"),
+      desc: t("3D + تصنيع + طباعة + تكلفة + صور (ZIP)", "3D + fabrication + print + cost + images (ZIP)"),
       main: true,
       act: async () => {
         const booth = viewer.current?.getBooth();
-        if (!booth) throw new Error("العارض غير جاهز");
+        if (!booth) throw new Error(t("العارض غير جاهز", "The viewer is not ready"));
         const { buildProjectZip } = await exporters();
-        const blob = await buildProjectZip({ result, input: resultInput, booth, logoDataUrl: logo, snapshots: snapshots() }, (m) => setExporting(m));
+        const blob = await buildProjectZip({ result, input: resultInput, booth, logoDataUrl: logo, snapshots: snapshots() }, (m) => setExporting(m), lang);
         downloadBlob(blob, `${slug}-booth-project.zip`);
       },
     },
-    { icon: "elevation", label: "الواجهات DXF", desc: "4 واجهات بالمليمتر", act: () => downloadBlob(new Blob([elevationsDxf(spec)], { type: "application/dxf" }), `${slug}-elevations.dxf`) },
-    { icon: "cube", label: "نموذج GLB", desc: "Blender · SketchUp · ويب", act: async () => downloadBlob(new Blob([await (await exporters()).exportGlb(viewer.current!.getBooth()!)], { type: "model/gltf-binary" }), `${slug}-booth.glb`) },
-    { icon: "cube", label: "STL ماكيت 1:50", desc: "للطابعة ثلاثية الأبعاد", act: async () => downloadBlob(new Blob([(await exporters()).exportStl(viewer.current!.getBooth()!, 1 / 50).buffer as ArrayBuffer], { type: "model/stl" }), `${slug}-booth-1-50.stl`) },
-    { icon: "plan", label: "مخطط DXF", desc: "AutoCAD بالمليمتر", act: () => downloadBlob(new Blob([floorPlanDxf(spec)], { type: "application/dxf" }), `${slug}-floor-plan.dxf`) },
-    { icon: "file", label: "قائمة التكلفة CSV", desc: "Excel", act: () => downloadBlob(new Blob([bomCsv(spec)], { type: "text/csv" }), `${slug}-bom.csv`) },
-    { icon: "file", label: "تقرير التكلفة", desc: "HTML قابل للطباعة PDF", act: () => downloadBlob(new Blob([reportHtml(spec, resultInput, result, snapshots().slice(0, 2))], { type: "text/html" }), `${slug}-cost-summary.html`) },
+    { icon: "elevation", label: t("الواجهات DXF", "Elevations DXF"), desc: t("4 واجهات بالمليمتر", "4 elevations in millimetres"), act: () => downloadBlob(new Blob([elevationsDxf(spec, lang)], { type: "application/dxf" }), `${slug}-elevations.dxf`) },
+    { icon: "cube", label: t("نموذج GLB", "GLB model"), desc: t("Blender · SketchUp · ويب", "Blender · SketchUp · Web"), act: async () => downloadBlob(new Blob([await (await exporters()).exportGlb(viewer.current!.getBooth()!)], { type: "model/gltf-binary" }), `${slug}-booth.glb`) },
+    { icon: "cube", label: t("STL ماكيت 1:50", "STL 1:50 scale model"), desc: t("للطابعة ثلاثية الأبعاد", "For 3D printing"), act: async () => downloadBlob(new Blob([(await exporters()).exportStl(viewer.current!.getBooth()!, 1 / 50).buffer as ArrayBuffer], { type: "model/stl" }), `${slug}-booth-1-50.stl`) },
+    { icon: "plan", label: t("مخطط DXF", "Floor plan DXF"), desc: t("AutoCAD بالمليمتر", "AutoCAD, millimetres"), act: () => downloadBlob(new Blob([floorPlanDxf(spec)], { type: "application/dxf" }), `${slug}-floor-plan.dxf`) },
+    { icon: "file", label: t("قائمة التكلفة CSV", "Bill of materials CSV"), desc: "Excel", act: () => downloadBlob(new Blob([bomCsv(spec, lang)], { type: "text/csv" }), `${slug}-bom.csv`) },
+    { icon: "file", label: t("تقرير التكلفة", "Cost report"), desc: t("HTML قابل للطباعة PDF", "Printable HTML / PDF"), act: () => downloadBlob(new Blob([reportHtml(spec, resultInput, result, snapshots().slice(0, 2), lang)], { type: "text/html" }), `${slug}-cost-summary.html`) },
     {
       icon: "video",
-      label: "فيديو جولة",
-      desc: "لفة حوالين البوث ودخول (WebM ‏14 ث)",
+      label: t("فيديو جولة", "Walkthrough video"),
+      desc: t("لفة حوالين البوث ودخول (WebM ‏14 ث)", "Orbit and walk-in (WebM, 14 s)"),
       act: async () => {
-        const blob = await viewer.current!.recordTour((p) => setExporting(`تسجيل الفيديو ${Math.round(p * 100)}%`));
+        const blob = await viewer.current!.recordTour((p) => setExporting(`${t("تسجيل الفيديو", "Recording video")} ${Math.round(p * 100)}%`));
         downloadBlob(blob, `${slug}-walkthrough.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       },
     },
-    { icon: "image", label: "صور المناظير", desc: "PNG 1600×1000", act: () => snapshots().forEach((s, i) => setTimeout(() => fetch(s.dataUrl).then((r) => r.blob()).then((b) => downloadBlob(b, `${slug}-${s.name}.png`)), i * 300)) },
+    { icon: "image", label: t("صور المناظير", "3D view images"), desc: "PNG 1600×1000", act: () => snapshots().forEach((s, i) => setTimeout(() => fetch(s.dataUrl).then((r) => r.blob()).then((b) => downloadBlob(b, `${slug}-${s.name}.png`)), i * 300)) },
   ];
   const prints = useMemo(() => printFiles(spec, { companyName: resultInput.companyName, tagline: resultInput.tagline, logoDataUrl: logo }), [spec, resultInput, logo]);
-  const planSvg = useMemo(() => floorPlanSvg(spec), [spec]);
-  const elevSvgs = useMemo(() => (planView === "elevations" ? ELEVATION_SIDES.map((sd) => ({ side: sd, svg: elevationSvg(spec, sd) })) : []), [spec, planView]);
+  const planSvg = useMemo(() => floorPlanSvg(spec, lang), [spec, lang]);
+  const elevSvgs = useMemo(() => (planView === "elevations" ? ELEVATION_SIDES.map((sd) => ({ side: sd, svg: elevationSvg(spec, sd, { lang }) })) : []), [spec, planView, lang]);
   const fit = (svg: string) => svg.replace(/<\?xml[^>]*\?>\s*/, "").replace(/<svg ([^>]*?)width="[\d.]+" height="[\d.]+"/, '<svg $1width="100%"');
 
-  const analysis = useMemo(() => analyzeDesign(spec, resultInput), [spec, resultInput]);
-  const heatSvg = useMemo(() => (tab === "analysis" ? heatmapSvg(spec, analysis) : ""), [tab, spec, analysis]);
-  const modelLabel = providerLabel(settings, serverKeys);
+  const analysis = useMemo(() => analyzeDesign(spec, resultInput, lang), [spec, resultInput, lang]);
+  const heatSvg = useMemo(() => (tab === "analysis" ? heatmapSvg(spec, analysis, lang) : ""), [tab, spec, analysis, lang]);
+  const modelLabel = providerLabel(settings, serverKeys, lang);
   const area = r2(spec.footprint.width * spec.footprint.depth);
 
   return (
@@ -660,20 +769,20 @@ export default function Studio() {
         <div className="project">
           <span className="project-name">{resultInput.companyName}</span>
           <span className="project-meta">
-            {spec.footprint.width}×{spec.footprint.depth} م · {area} م² · {result.source === "ai" ? "AI" : "محلي"}
-            {review.status !== "draft" && ` · ${REVIEW_STATUS[review.status]}`}
+            {spec.footprint.width}×{spec.footprint.depth} {t("م", "m")} · {area} {t("م²", "m²")} · {result.source === "ai" ? "AI" : t("محلي", "Local")}
+            {review.status !== "draft" && ` · ${reviewLabels[review.status]}`}
           </span>
         </div>
         <div className="actions">
-          <button className="icon-btn" onClick={undo} disabled={!past.length} title="تراجع (Ctrl+Z)" aria-label="تراجع">
+          <button className="icon-btn hide-xs" onClick={undo} disabled={!past.length} title={t("تراجع (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("تراجع", "Undo")}>
             <Icon name="undo" />
           </button>
-          <button className="icon-btn" onClick={redo} disabled={!future.length} title="إعادة (Ctrl+Shift+Z)" aria-label="إعادة">
+          <button className="icon-btn hide-xs" onClick={redo} disabled={!future.length} title={t("إعادة (Ctrl+Shift+Z)", "Redo (Ctrl+Shift+Z)")} aria-label={t("إعادة", "Redo")}>
             <Icon name="redo" />
           </button>
-          <span className="divider" />
+          <span className="divider hide-xs" />
           <button className="btn ghost hide-sm" onClick={share}>
-            <Icon name="link" /> مشاركة
+            <Icon name="link" /> {t("مشاركة", "Share")}
           </button>
           <button
             className="btn ghost hide-sm"
@@ -683,19 +792,28 @@ export default function Studio() {
               document.getElementById("bottom")?.scrollIntoView({ behavior: "smooth" });
             }}
           >
-            <Icon name="download" /> تصدير
+            <Icon name="download" /> {t("تصدير", "Export")}
           </button>
-          <button className="btn ghost" onClick={() => setArOpen(true)} title="شوف البوث في مكانك بالواقع المعزز">
+          <button className="btn ghost ar-btn" onClick={() => setArOpen(true)} title={t("شوف البوث في مكانك بالواقع المعزز", "See the booth in your space with AR")}>
             <Icon name="ar" /> <span className="hide-sm">AR</span>
           </button>
-          <button className="btn ghost hide-sm" onClick={() => openProposal("ar")} title="ملف عرض للعميل جاهز للطباعة PDF">
-            <Icon name="presentation" /> ملف العرض
+          <button className="btn ghost hide-sm" onClick={() => openProposal(lang)} title={t("ملف عرض للعميل جاهز للطباعة PDF", "Client proposal, ready to print as PDF")}>
+            <Icon name="presentation" /> {t("ملف العرض", "Proposal")}
           </button>
-          <button className="icon-btn" onClick={() => setSettingsOpen(true)} title="الإعدادات" aria-label="الإعدادات">
+          <button
+            className="lang-btn"
+            onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+            title={lang === "ar" ? "Switch to English" : "التبديل إلى العربية"}
+            aria-label={lang === "ar" ? "Switch to English" : "التبديل إلى العربية"}
+            lang={lang === "ar" ? "en" : "ar"}
+          >
+            {lang === "ar" ? "EN" : "ع"}
+          </button>
+          <button className="icon-btn" onClick={() => setSettingsOpen(true)} title={t("الإعدادات", "Settings")} aria-label={t("الإعدادات", "Settings")}>
             <Icon name="settings" />
           </button>
-          <button className="btn primary" onClick={() => build()} disabled={building}>
-            <Icon name="sparkles" /> {building ? "جاري البناء…" : "ابني البوث"}
+          <button className="btn primary build-btn" onClick={() => build()} disabled={building} aria-label={t("ابني البوث", "Build booth")}>
+            <Icon name="sparkles" /> <span className="build-label">{building ? t("جاري البناء…", "Building…") : t("ابني البوث", "Build booth")}</span>
           </button>
         </div>
       </header>
@@ -703,9 +821,9 @@ export default function Studio() {
       <nav className="pane-nav">
         {(
           [
-            ["chat", "chat", "المساعد"],
-            ["design", "cube", "التصميم"],
-            ["brief", "layers", selected ? "العنصر" : "البيانات"],
+            ["chat", "chat", t("المساعد", "Assistant")],
+            ["design", "cube", t("التصميم", "Design")],
+            ["brief", "layers", selected ? t("العنصر", "Element") : t("البيانات", "Brief")],
           ] as [Pane, string, string][]
         ).map(([p, ic, l]) => (
           <button key={p} className={pane === p ? "on" : ""} onClick={() => setPane(p)}>
@@ -728,31 +846,45 @@ export default function Studio() {
         </aside>
 
         <main className="col col-main">
-          <BoothViewer ref={viewer} spec={spec} brand={brand} selectedId={selectedId} onSelect={select} onMove={(id, x, z) => updateElement(id, { x, z })} busy={building || variantsBusy} busyText={variantsBusy ? "جاري تصميم 3 بدائل…" : buildLog[buildLog.length - 1]} />
+          <BoothViewer ref={viewer} spec={spec} brand={brand} selectedId={selectedId} onSelect={select} onMove={(id, x, z) => updateElement(id, { x, z })} busy={building || variantsBusy} busyText={variantsBusy ? t("جاري تصميم 3 بدائل…", "Designing 3 variants…") : buildLog[buildLog.length - 1]} />
 
           <div className="summary-strip">
             <div className="stat">
-              <span>التكلفة التقديرية</span>
-              <b>{formatMoney(spec.cost.total, spec.cost.currency)}</b>
+              <span>{t("التكلفة التقديرية", "Estimated cost")}</span>
+              <b>{fmt(spec.cost.total, spec.cost.currency)}</b>
             </div>
             <div className="stat">
-              <span>المساحة</span>
-              <b>{area} م²</b>
+              <span>{t("المساحة", "Area")}</span>
+              <b>
+                {area} {t("م²", "m²")}
+              </b>
             </div>
             <div className="stat">
-              <span>العناصر</span>
+              <span>{t("العناصر", "Elements")}</span>
               <b>{spec.elements.length}</b>
             </div>
             <div className="stat">
-              <span>مدة التنفيذ</span>
-              <b>{spec.timelineDays} يوم</b>
+              <span>{t("مدة التنفيذ", "Lead time")}</span>
+              <b>
+                {spec.timelineDays} {t("يوم", "days")}
+              </b>
             </div>
           </div>
 
-          <p className="concept">{spec.conceptSummary}</p>
+          {resultInput.lang !== lang && (
+            <div className="notice row">
+              <span>{t("محتوى التصميم الحالي بالإنجليزي. ابنيه تاني عشان الأسماء والتكلفة تبقى بالعربي.", "The current design content is in Arabic. Rebuild to get element names and costs in English.")}</span>
+              <button className="btn sm" onClick={() => build()} disabled={building}>
+                <Icon name="refresh" /> {t("ابني بالعربي", "Rebuild in English")}
+              </button>
+            </div>
+          )}
+          <p className="concept" dir="auto">
+            {spec.conceptSummary}
+          </p>
           {result.warnings.length > 0 && (
             <details className="notice">
-              <summary>تنبيهات ({result.warnings.length})</summary>
+              <summary>{t("تنبيهات", "Warnings")} ({result.warnings.length})</summary>
               <ul>
                 {result.warnings.map((w, i) => (
                   <li key={i}>{w}</li>
@@ -765,14 +897,15 @@ export default function Studio() {
             <div className="tabs">
               {(
                 [
-                  ["cost", "coins", "التكلفة"],
-                  ["analysis", "chart", `التحليل · ${analysis.score}`],
-                  ["review", "comment", `المراجعة${review.comments.filter((c) => !c.resolved).length ? ` (${review.comments.filter((c) => !c.resolved).length})` : ""}`],
-                  ["variants", "compare", `البدائل${variants.length ? ` (${variants.filter((v) => v.status === "done").length}/3)` : ""}`],
-                  ["elements", "layers", "المكونات"],
-                  ["plan", "plan", "المخطط والواجهات"],
-                  ["files", "download", "الملفات"],
-                  ["versions", "history", `الإصدارات${versions.length ? ` (${versions.length})` : ""}`],
+                  ["cost", "coins", t("التكلفة", "Cost")],
+                  ["renders", "image", `${t("صور واقعية", "Realistic renders")}${renders.length ? ` (${renders.length})` : ""}`],
+                  ["analysis", "chart", `${t("التحليل", "Analysis")} · ${analysis.score}`],
+                  ["review", "comment", `${t("المراجعة", "Review")}${review.comments.filter((c) => !c.resolved).length ? ` (${review.comments.filter((c) => !c.resolved).length})` : ""}`],
+                  ["variants", "compare", `${t("البدائل", "Variants")}${variants.length ? ` (${variants.filter((v) => v.status === "done").length}/3)` : ""}`],
+                  ["elements", "layers", t("المكونات", "Components")],
+                  ["plan", "plan", t("المخطط والواجهات", "Plan & elevations")],
+                  ["files", "download", t("الملفات", "Files")],
+                  ["versions", "history", `${t("الإصدارات", "Versions")}${versions.length ? ` (${versions.length})` : ""}`],
                 ] as [BottomTab, string, string][]
               ).map(([k, ic, l]) => (
                 <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
@@ -785,9 +918,9 @@ export default function Studio() {
               <>
                 {costStale && (
                   <div className="notice row">
-                    <span>التصميم اتعدّل بعد حساب التكلفة.</span>
+                    <span>{t("التصميم اتعدّل بعد حساب التكلفة.", "The design changed after the cost was calculated.")}</span>
                     <button className="btn sm" onClick={recalcCost}>
-                      <Icon name="refresh" /> تحديث التكلفة
+                      <Icon name="refresh" /> {t("تحديث التكلفة", "Update cost")}
                     </button>
                   </div>
                 )}
@@ -795,15 +928,91 @@ export default function Studio() {
               </>
             )}
 
+            {tab === "renders" && (
+              <div className="renders">
+                <div className="render-controls">
+                  <div className="render-opts">
+                    <div className="seg" role="group" aria-label={t("الأجواء", "Mood")}>
+                      {(
+                        [
+                          ["hall", t("صالة المعرض", "Exhibition hall")],
+                          ["evening", t("إضاءة مسائية", "Evening lights")],
+                          ["closeup", t("من الممر", "From the aisle")],
+                        ] as [RenderMood, string][]
+                      ).map(([k, l]) => (
+                        <button key={k} className={renderMood === k ? "on" : ""} onClick={() => setRenderMood(k)}>
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="seg" role="group" aria-label={t("زاوية الكاميرا", "Camera angle")}>
+                      {(
+                        [
+                          ["current", t("الزاوية الحالية", "Current view")],
+                          ["iso", t("منظور", "Perspective")],
+                          ["iso2", t("منظور 2", "Perspective 2")],
+                          ["front", t("أمامي", "Front")],
+                        ] as ["current" | "iso" | "iso2" | "front", string][]
+                      ).map(([k, l]) => (
+                        <button key={k} className={renderView === k ? "on" : ""} onClick={() => setRenderView(k)}>
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button className="btn primary" onClick={makeRender} disabled={renderBusy}>
+                    <Icon name={renderBusy ? "refresh" : "sparkles"} size={15} className={renderBusy ? "spin" : undefined} /> {renderBusy ? t("جاري التصوير… (حوالي 20 ثانية)", "Rendering… (about 20 s)") : t("اعمل صورة واقعية", "Create realistic render")}
+                  </button>
+                </div>
+                <p className="hint">
+                  {t(
+                    "بنحوّل لقطة من التصميم لصورة فوتوغرافية واقعية بنفس الشكل والألوان والمقاسات، بنموذج muse-image-1.0 من Meta. الصور بتدخل ملف العرض تلقائياً.",
+                    "We turn a snapshot of your design into a photorealistic image with the same layout, colors and proportions using Meta's muse-image-1.0. Renders are added to the proposal automatically.",
+                  )}
+                </p>
+                {renders.length === 0 && !renderBusy ? (
+                  <div className="empty-side">
+                    <Icon name="image" size={26} />
+                    <p>{t("لسه مفيش صور. اختار الأجواء والزاوية واضغط «اعمل صورة واقعية».", "No renders yet. Pick a mood and angle, then press “Create realistic render”.")}</p>
+                  </div>
+                ) : (
+                  <div className="render-grid">
+                    {renderBusy && (
+                      <div className="render-card loading">
+                        <div className="skeleton" />
+                      </div>
+                    )}
+                    {renders.map((r) => (
+                      <figure key={r.id} className="render-card">
+                        <button className="render-img" onClick={() => setRenderOpen(r)} aria-label={t("تكبير الصورة", "Enlarge image")}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={r.url} alt={t("صورة واقعية للبوث", "Realistic booth render")} loading="lazy" />
+                        </button>
+                        <figcaption>
+                          <span>{r.at}</span>
+                          <button className="icon-btn" onClick={() => saveRender(r)} title={t("تنزيل", "Download")} aria-label={t("تنزيل", "Download")}>
+                            <Icon name="download" size={15} />
+                          </button>
+                          <button className="icon-btn" onClick={() => setRenders((x) => x.filter((y) => y.id !== r.id))} title={t("حذف", "Delete")} aria-label={t("حذف", "Delete")}>
+                            <Icon name="trash" size={15} />
+                          </button>
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {tab === "elements" && (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>العنصر</th>
-                      <th>المقاس م</th>
-                      <th>الموضع</th>
-                      <th>الخامة</th>
+                      <th>{t("العنصر", "Element")}</th>
+                      <th>{t("المقاس م", "Size (m)")}</th>
+                      <th>{t("الموضع", "Position")}</th>
+                      <th>{t("الخامة", "Material")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -823,7 +1032,7 @@ export default function Studio() {
                     ))}
                   </tbody>
                 </table>
-                <h4>ملاحظات التصنيع</h4>
+                <h4>{t("ملاحظات التصنيع", "Fabrication notes")}</h4>
                 <ul className="plain">
                   {spec.fabricationNotes.map((n, i) => (
                     <li key={i}>{n}</li>
@@ -831,7 +1040,7 @@ export default function Studio() {
                 </ul>
                 {result.research.length > 0 && (
                   <>
-                    <h4>مصادر الأسعار</h4>
+                    <h4>{t("مصادر الأسعار", "Price sources")}</h4>
                     <ul className="plain small">
                       {result.research.map((r, i) => (
                         <li key={i}>
@@ -850,10 +1059,10 @@ export default function Studio() {
               <div>
                 <div className="seg plan-switch">
                   <button className={planView === "plan" ? "on" : ""} onClick={() => setPlanView("plan")}>
-                    مخطط أرضي
+                    {t("مخطط أرضي", "Floor plan")}
                   </button>
                   <button className={planView === "elevations" ? "on" : ""} onClick={() => setPlanView("elevations")}>
-                    الواجهات (4)
+                    {t("الواجهات (4)", "Elevations (4)")}
                   </button>
                 </div>
                 {planView === "plan" ? (
@@ -861,22 +1070,22 @@ export default function Studio() {
                 ) : (
                   <div className="elev-grid">
                     {elevSvgs.map((e) => (
-                      <div key={e.side} className="elev-card" title={ELEVATION_LABELS[e.side].ar} dangerouslySetInnerHTML={{ __html: fit(e.svg) }} />
+                      <div key={e.side} className="elev-card" title={ELEVATION_LABELS[e.side][lang]} dangerouslySetInnerHTML={{ __html: fit(e.svg) }} />
                     ))}
                   </div>
                 )}
                 <div className="plan-actions">
                   <button className="btn sm" onClick={() => downloadBlob(new Blob([floorPlanDxf(spec)], { type: "application/dxf" }), `${slug}-floor-plan.dxf`)}>
-                    <Icon name="download" size={14} /> المخطط DXF
+                    <Icon name="download" size={14} /> {t("المخطط DXF", "Plan DXF")}
                   </button>
-                  <button className="btn sm" onClick={() => downloadBlob(new Blob([elevationsDxf(spec)], { type: "application/dxf" }), `${slug}-elevations.dxf`)}>
-                    <Icon name="download" size={14} /> الواجهات DXF
+                  <button className="btn sm" onClick={() => downloadBlob(new Blob([elevationsDxf(spec, lang)], { type: "application/dxf" }), `${slug}-elevations.dxf`)}>
+                    <Icon name="download" size={14} /> {t("الواجهات DXF", "Elevations DXF")}
                   </button>
                   <button
                     className="btn sm"
-                    onClick={() => ELEVATION_SIDES.forEach((sd, i) => setTimeout(() => downloadBlob(new Blob([elevationSvg(spec, sd)], { type: "image/svg+xml" }), `${slug}-elevation-${sd}.svg`), i * 250))}
+                    onClick={() => ELEVATION_SIDES.forEach((sd, i) => setTimeout(() => downloadBlob(new Blob([elevationSvg(spec, sd, { lang })], { type: "image/svg+xml" }), `${slug}-elevation-${sd}.svg`), i * 250))}
                   >
-                    <Icon name="download" size={14} /> الواجهات SVG
+                    <Icon name="download" size={14} /> {t("الواجهات SVG", "Elevations SVG")}
                   </button>
                 </div>
               </div>
@@ -886,13 +1095,13 @@ export default function Studio() {
               <div className="review">
                 <div className="review-status">
                   <div className="seg">
-                    {(Object.keys(REVIEW_STATUS) as Review["status"][]).map((k) => (
+                    {(Object.keys(reviewLabels) as Review["status"][]).map((k) => (
                       <button key={k} className={review.status === k ? "on" : ""} onClick={() => setReview((r) => ({ ...r, status: k }))}>
-                        {k === "approved" && <Icon name="check" size={13} />} {REVIEW_STATUS[k]}
+                        {k === "approved" && <Icon name="check" size={13} />} {reviewLabels[k]}
                       </button>
                     ))}
                   </div>
-                  <input className="reviewer" placeholder="اسم المراجع" value={review.reviewer} maxLength={60} onChange={(e) => setReview((r) => ({ ...r, reviewer: e.target.value }))} aria-label="اسم المراجع" />
+                  <input className="reviewer" placeholder={t("اسم المراجع", "Reviewer name")} value={review.reviewer} maxLength={60} onChange={(e) => setReview((r) => ({ ...r, reviewer: e.target.value }))} aria-label={t("اسم المراجع", "Reviewer name")} />
                 </div>
                 <form
                   className="comment-box"
@@ -901,37 +1110,37 @@ export default function Studio() {
                     addComment();
                   }}
                 >
-                  <span className="comment-target">{selected ? `على: ${selected.label}` : "تعليق عام (أو حدّد عنصر في الـ 3D)"}</span>
+                  <span className="comment-target">{selected ? `${t("على", "On")}: ${selected.label}` : t("تعليق عام (أو حدّد عنصر في الـ 3D)", "General comment (or select an element in 3D)")}</span>
                   <div className="input-row">
-                    <input value={draftComment} onChange={(e) => setDraftComment(e.target.value)} placeholder="مثلاً: كبّر الشاشة، غيّر لون الكاونتر للأسود…" maxLength={1000} aria-label="التعليق" />
+                    <input value={draftComment} onChange={(e) => setDraftComment(e.target.value)} placeholder={t("مثلاً: كبّر الشاشة، غيّر لون الكاونتر للأسود…", "e.g. make the screen bigger, change the counter to black…")} maxLength={1000} aria-label={t("التعليق", "Comment")} />
                     <button className="btn primary" disabled={!draftComment.trim()}>
-                      <Icon name="send" size={14} /> أضف
+                      <Icon name="send" size={14} /> {t("أضف", "Add")}
                     </button>
                   </div>
                 </form>
                 {review.comments.length === 0 ? (
-                  <p className="hint">ابعت رابط المراجعة للعميل أو المدير: يقدر يحط تعليقات على أي عنصر ويوافق، ويرجّعلك الرابط بالتعليقات.</p>
+                  <p className="hint">{t("ابعت رابط المراجعة للعميل أو المدير: يقدر يحط تعليقات على أي عنصر ويوافق، ويرجّعلك الرابط بالتعليقات.", "Send the review link to your client or manager: they can comment on any element and approve, then send the link back with their comments.")}</p>
                 ) : (
                   <ul className="comments">
                     {review.comments.map((c) => (
                       <li key={c.id} className={c.resolved ? "resolved" : ""}>
                         <div>
                           <span className="meta">
-                            {c.author || "مراجع"} · {c.at}
+                            {c.author || t("مراجع", "Reviewer")} · {c.at}
                             {c.elementLabel ? ` · ${c.elementLabel}` : ""}
                           </span>
                           <p>{c.text}</p>
                         </div>
                         <div className="comment-actions">
                           {c.elementId && spec.elements.some((e) => e.id === c.elementId) && (
-                            <button className="icon-btn" title="حدّد العنصر" aria-label="حدّد العنصر" onClick={() => select(c.elementId)}>
+                            <button className="icon-btn" title={t("حدّد العنصر", "Select element")} aria-label={t("حدّد العنصر", "Select element")} onClick={() => select(c.elementId)}>
                               <Icon name="move" size={15} />
                             </button>
                           )}
-                          <button className="icon-btn" title={c.resolved ? "إعادة فتح" : "تم"} aria-label={c.resolved ? "إعادة فتح" : "تم"} onClick={() => setReview((r) => ({ ...r, comments: r.comments.map((x) => (x.id === c.id ? { ...x, resolved: !x.resolved } : x)) }))}>
+                          <button className="icon-btn" title={c.resolved ? t("إعادة فتح", "Reopen") : t("تم", "Resolve")} aria-label={c.resolved ? t("إعادة فتح", "Reopen") : t("تم", "Resolve")} onClick={() => setReview((r) => ({ ...r, comments: r.comments.map((x) => (x.id === c.id ? { ...x, resolved: !x.resolved } : x)) }))}>
                             <Icon name={c.resolved ? "undo" : "check"} size={15} />
                           </button>
-                          <button className="icon-btn" title="حذف" aria-label="حذف" onClick={() => setReview((r) => ({ ...r, comments: r.comments.filter((x) => x.id !== c.id) }))}>
+                          <button className="icon-btn" title={t("حذف", "Delete")} aria-label={t("حذف", "Delete")} onClick={() => setReview((r) => ({ ...r, comments: r.comments.filter((x) => x.id !== c.id) }))}>
                             <Icon name="trash" size={15} />
                           </button>
                         </div>
@@ -941,10 +1150,10 @@ export default function Studio() {
                 )}
                 <div className="plan-actions">
                   <button className="btn sm" onClick={share}>
-                    <Icon name="link" size={14} /> انسخ رابط المراجعة
+                    <Icon name="link" size={14} /> {t("انسخ رابط المراجعة", "Copy review link")}
                   </button>
                   <button className="btn sm primary" onClick={applyComments} disabled={building || !review.comments.some((c) => !c.resolved)}>
-                    <Icon name="sparkles" size={14} /> طبّق التعليقات المفتوحة وابني تاني
+                    <Icon name="sparkles" size={14} /> {t("طبّق التعليقات المفتوحة وابني تاني", "Apply open comments and rebuild")}
                   </button>
                 </div>
               </div>
@@ -955,16 +1164,16 @@ export default function Studio() {
                 <div className="analysis-top">
                   <div className={`score-ring ${analysis.score >= 85 ? "good" : analysis.score >= 65 ? "mid" : "low"}`} style={{ ["--p" as string]: analysis.score }}>
                     <b>{analysis.score}</b>
-                    <span>من 100</span>
+                    <span>{t("من 100", "of 100")}</span>
                   </div>
                   <div className="analysis-sum">
-                    <b>{analysis.score >= 85 ? "تصميم جاهز للتنفيذ" : analysis.score >= 65 ? "كويس، ومحتاج لمسات" : "محتاج مراجعة"}</b>
+                    <b>{analysis.score >= 85 ? t("تصميم جاهز للتنفيذ", "Ready for production") : analysis.score >= 65 ? t("كويس، ومحتاج لمسات", "Good, needs a few touches") : t("محتاج مراجعة", "Needs review")}</b>
                     <span>
-                      {analysis.checks.filter((c) => c.level === "error").length} مشاكل · {analysis.checks.filter((c) => c.level === "warn").length} ملاحظات · رؤية الهوية {Math.round(analysis.visibility * 100)}%
+                      {analysis.checks.filter((c) => c.level === "error").length} {t("مشاكل", "issues")} · {analysis.checks.filter((c) => c.level === "warn").length} {t("ملاحظات", "notes")} · {t("رؤية الهوية", "Brand visibility")} {Math.round(analysis.visibility * 100)}%
                     </span>
                     {analysis.checks.some((c) => c.id === "overlap" && c.level === "error") && (
                       <button className="btn sm primary" onClick={fixOverlaps}>
-                        <Icon name="sparkles" size={14} /> افصل العناصر المتداخلة
+                        <Icon name="sparkles" size={14} /> {t("افصل العناصر المتداخلة", "Separate overlapping elements")}
                       </button>
                     )}
                   </div>
@@ -979,7 +1188,7 @@ export default function Studio() {
                           <span>{c.detail}</span>
                           {c.elementIds?.length ? (
                             <button className="link-btn" onClick={() => select(c.elementIds![0])}>
-                              حدّد العنصر
+                              {t("حدّد العنصر", "Select element")}
                             </button>
                           ) : null}
                         </div>
@@ -988,9 +1197,9 @@ export default function Studio() {
                   </ul>
                   <div className="heat">
                     <div className="heat-head">
-                      <b>رؤية اسم الشركة من الممر</b>
+                      <b>{t("رؤية اسم الشركة من الممر", "Company name visibility from the aisle")}</b>
                       <span className="legend">
-                        <i style={{ background: "#f1d4d1" }} /> مش باين <i style={{ background: "rgba(10,10,10,.35)" }} /> باين <i style={{ background: "#0a0a0a" }} /> باين من كذا مكان
+                        <i style={{ background: "#f1d4d1" }} /> {t("مش باين", "Hidden")} <i style={{ background: "rgba(10,10,10,.35)" }} /> {t("باين", "Visible")} <i style={{ background: "#0a0a0a" }} /> {t("باين من كذا مكان", "Visible from several spots")}
                       </span>
                     </div>
                     <div className="heat-svg" dangerouslySetInnerHTML={{ __html: heatSvg }} />
@@ -1002,15 +1211,15 @@ export default function Studio() {
             {tab === "variants" && (
               <div>
                 <div className="variants-head">
-                  <p>نفس الهوية والمقاسات بـ 3 مستويات تكلفة، قارن واختار اللي يناسبك وافتحه في الـ 3D.</p>
+                  <p>{t("نفس الهوية والمقاسات بـ 3 مستويات تكلفة، قارن واختار اللي يناسبك وافتحه في الـ 3D.", "Same brand and size at 3 cost levels — compare, pick the one that fits, and open it in 3D.")}</p>
                   <button className="btn sm primary" onClick={buildVariants} disabled={variantsBusy || building}>
-                    <Icon name={variantsBusy ? "refresh" : "compare"} size={14} className={variantsBusy ? "spin" : undefined} /> {variantsBusy ? "جاري التصميم…" : variants.length ? "إعادة التصميم" : "صمّم 3 بدائل"}
+                    <Icon name={variantsBusy ? "refresh" : "compare"} size={14} className={variantsBusy ? "spin" : undefined} /> {variantsBusy ? t("جاري التصميم…", "Designing…") : variants.length ? t("إعادة التصميم", "Redesign") : t("صمّم 3 بدائل", "Design 3 variants")}
                   </button>
                 </div>
                 {variants.length === 0 ? (
                   <div className="empty-side">
                     <Icon name="compare" size={26} />
-                    <p>اضغط «صمّم 3 بدائل» وهنبني تصميم اقتصادي ومتوازن وفاخر بالتوازي للمقارنة.</p>
+                    <p>{t("اضغط «صمّم 3 بدائل» وهنبني تصميم اقتصادي ومتوازن وفاخر بالتوازي للمقارنة.", "Press “Design 3 variants” and we’ll build economy, balanced and premium designs side by side.")}</p>
                   </div>
                 ) : (
                   <div className="variants">
@@ -1025,39 +1234,43 @@ export default function Studio() {
                           ) : (
                             <div className="variant-thumb loading">
                               {v.status === "loading" ? <div className="skeleton" /> : <Icon name="x" size={22} />}
-                              <span>{v.status === "loading" ? v.log ?? "جاري التصميم…" : v.error}</span>
+                              <span>{v.status === "loading" ? v.log ?? t("جاري التصميم…", "Designing…") : v.error}</span>
                             </div>
                           )}
                           <div className="variant-body">
                             <div className="variant-title">
-                              <b>{TIER_INFO[v.tier].label}</b>
-                              <span className="delta">{TIER_INFO[v.tier].desc}</span>
+                              <b>{tiers[v.tier].label}</b>
+                              <span className="delta">{tiers[v.tier].desc}</span>
                             </div>
                             {r && (
                               <>
-                                <div className="variant-price">{formatMoney(r.spec.cost.total, r.spec.cost.currency)}</div>
+                                <div className="variant-price">{fmt(r.spec.cost.total, r.spec.cost.currency)}</div>
                                 {base && v.tier !== "balanced" && (
                                   <span className="delta" dir="ltr">
                                     {r.spec.cost.total >= base ? "+" : "−"}
-                                    {Math.abs(Math.round(((r.spec.cost.total - base) / base) * 100))}% vs balanced
+                                    {Math.abs(Math.round(((r.spec.cost.total - base) / base) * 100))}% {t("عن المتوازن", "vs balanced")}
                                   </span>
                                 )}
                                 <div className="variant-meta">
-                                  <span>{r.spec.elements.length} عنصر</span>
-                                  <span>{r.spec.timelineDays} يوم</span>
-                                  <span>{r.source === "ai" ? r.model : "محلي"}</span>
-                                  {v.input.features.includes("raised_floor") && <span>أرضية مرفوعة</span>}
-                                  {v.input.features.includes("hanging_sign") && <span>يافطة معلقة</span>}
+                                  <span>
+                                    {r.spec.elements.length} {t("عنصر", "elements")}
+                                  </span>
+                                  <span>
+                                    {r.spec.timelineDays} {t("يوم", "days")}
+                                  </span>
+                                  <span>{r.source === "ai" ? r.model : t("محلي", "Local")}</span>
+                                  {v.input.features.includes("raised_floor") && <span>{t("أرضية مرفوعة", "Raised floor")}</span>}
+                                  {v.input.features.includes("hanging_sign") && <span>{t("يافطة معلقة", "Hanging sign")}</span>}
                                 </div>
-                                <p className="variant-concept">{r.spec.conceptSummary}</p>
+                                <p className="variant-concept" dir="auto">{r.spec.conceptSummary}</p>
                                 <button className={`btn sm ${isCurrent ? "" : "primary"}`} onClick={() => openVariant(v)} disabled={isCurrent}>
                                   {isCurrent ? (
                                     <>
-                                      <Icon name="check" size={14} /> معروض الآن
+                                      <Icon name="check" size={14} /> {t("معروض الآن", "Showing now")}
                                     </>
                                   ) : (
                                     <>
-                                      <Icon name="cube" size={14} /> افتحه في الـ 3D
+                                      <Icon name="cube" size={14} /> {t("افتحه في الـ 3D", "Open in 3D")}
                                     </>
                                   )}
                                 </button>
@@ -1084,20 +1297,20 @@ export default function Studio() {
                   ))}
                 </div>
                 {exporting && <div className="progress-line">{exporting}…</div>}
-                <h4>ملف العرض للعميل · 6 صفحات A4</h4>
+                <h4>{t("ملف العرض للعميل · 6 صفحات A4", "Client proposal · 6 A4 pages")}</h4>
                 <div className="downloads">
                   <button className="dl" onClick={() => openProposal("ar")}>
                     <Icon name="presentation" size={20} />
-                    <b>ملف العرض بالعربي</b>
-                    <span>غلاف، فكرة، مخطط، واجهات، تكلفة، جدول زمني · اطبعه PDF</span>
+                    <b>{t("ملف العرض بالعربي", "Proposal (Arabic)")}</b>
+                    <span>{t("غلاف، فكرة، مخطط، واجهات، تكلفة، جدول زمني · اطبعه PDF", "Cover, concept, plan, elevations, cost, timeline · print to PDF")}</span>
                   </button>
                   <button className="dl" onClick={() => openProposal("en")}>
                     <Icon name="presentation" size={20} />
-                    <b>Proposal (English)</b>
-                    <span>نفس الملف بواجهة إنجليزي</span>
+                    <b>{t("ملف العرض بالإنجليزي", "Proposal (English)")}</b>
+                    <span>{t("نفس الملف بواجهة إنجليزي", "Same document in English")}</span>
                   </button>
                 </div>
-                <h4>ملفات الطباعة · بالمقاس الحقيقي + نزف 30 مم</h4>
+                <h4>{t("ملفات الطباعة · بالمقاس الحقيقي + نزف 30 مم", "Print files · actual size + 30 mm bleed")}</h4>
                 <div className="prints">
                   {prints.map((p) => (
                     <button key={p.name} className="print-card" onClick={() => downloadBlob(new Blob([p.svg], { type: "image/svg+xml" }), p.name)}>
@@ -1114,13 +1327,13 @@ export default function Studio() {
 
             {tab === "versions" && (
               <div className="versions">
-                {versions.length === 0 && <p className="hint">كل مرة تبني فيها البوث بيتحفظ إصدار هنا تقدر ترجع له.</p>}
+                {versions.length === 0 && <p className="hint">{t("كل مرة تبني فيها البوث بيتحفظ إصدار هنا تقدر ترجع له.", "Every build is saved here as a version you can go back to.")}</p>}
                 {versions.map((v) => (
                   <div key={v.id} className="version">
                     <div>
                       <b>{v.input.companyName}</b>
                       <span>
-                        {v.at} · {v.label} · {formatMoney(v.result.spec.cost.total, v.result.spec.cost.currency)}
+                        {v.at} · {v.label} · {fmt(v.result.spec.cost.total, v.result.spec.cost.currency)}
                       </span>
                     </div>
                     <button
@@ -1131,15 +1344,15 @@ export default function Studio() {
                         setResultInput(v.input);
                         setInput(v.input);
                         select(null);
-                        notify("تم استرجاع الإصدار");
+                        notify(t("تم استرجاع الإصدار", "Version restored"));
                       }}
                     >
-                      استرجاع
+                      {t("استرجاع", "Restore")}
                     </button>
                   </div>
                 ))}
                 <label className="btn ghost import" htmlFor="import-json">
-                  <Icon name="plus" /> استيراد مشروع (booth-project.json)
+                  <Icon name="plus" /> {t("استيراد مشروع (booth-project.json)", "Import project (booth-project.json)")}
                 </label>
                 <input
                   id="import-json"
@@ -1151,16 +1364,17 @@ export default function Studio() {
                     if (!file) return;
                     file
                       .text()
-                      .then((t) => {
-                        const p = safeProject(JSON.parse(t));
-                        if (!p) throw new Error("ملف غير صالح");
+                      .then((txt) => {
+                        const p = safeProject(JSON.parse(txt));
+                        if (!p) throw new Error(t("ملف غير صالح", "Invalid file"));
                         setPast((x) => [...x.slice(-49), result.spec]);
                         setInput(p.input);
                         setResultInput(p.input);
                         setResult(p.result);
-                        notify("تم استيراد المشروع");
+                        touched.current = true;
+                        notify(t("تم استيراد المشروع", "Project imported"));
                       })
-                      .catch((err) => notify("تعذّر الاستيراد: " + (err instanceof Error ? err.message : err)));
+                      .catch((err) => notify(t("تعذّر الاستيراد: ", "Import failed: ") + (err instanceof Error ? err.message : err)));
                     e.target.value = "";
                   }}
                 />
@@ -1172,10 +1386,10 @@ export default function Studio() {
         <aside className="col col-side">
           <div className="side-tabs">
             <button className={sideTab === "brief" ? "on" : ""} onClick={() => setSideTab("brief")}>
-              البيانات
+              {t("البيانات", "Brief")}
             </button>
             <button className={sideTab === "element" ? "on" : ""} onClick={() => setSideTab("element")}>
-              العنصر {selected ? "·" : ""}
+              {t("العنصر", "Element")} {selected ? "·" : ""}
             </button>
           </div>
           <div className="side-body">
@@ -1186,7 +1400,7 @@ export default function Studio() {
                   setInput((cur) => ({ ...cur, ...patch }));
                   setFlash(new Set(Object.keys(patch)));
                   window.setTimeout(() => setFlash(new Set()), 2200);
-                  notify(`تم تطبيق قالب «${label}» — عدّل اللي محتاجه ودوس ابني`);
+                  notify(t(`تم تطبيق قالب «${label}» — عدّل اللي محتاجه ودوس ابني`, `Applied the “${label}” template — adjust what you need and press Build`));
                 }}
               />
             ) : selected ? (
@@ -1201,12 +1415,12 @@ export default function Studio() {
               <div className="library">
                 <div className="empty-side compact">
                   <Icon name="move" size={22} />
-                  <p>اضغط على أي عنصر في الـ 3D عشان تعدّله، وبعد ما يتحدد اسحبه لمكانه.</p>
+                  <p>{t("اضغط على أي عنصر في الـ 3D عشان تعدّله، وبعد ما يتحدد اسحبه لمكانه.", "Click any element in 3D to edit it; once selected, drag it into place.")}</p>
                 </div>
-                <h4>إضافة عنصر</h4>
+                <h4>{t("إضافة عنصر", "Add element")}</h4>
                 <div className="lib-grid">
-                  {LIBRARY.map((it) => (
-                    <button key={it.type} onClick={() => addElement(it)} title={`إضافة ${it.label}`}>
+                  {libItems.map((it) => (
+                    <button key={it.type} onClick={() => addElement(it)} title={`${t("إضافة", "Add")} ${it.label}`}>
                       <span aria-hidden="true">{it.icon}</span>
                       {it.label}
                     </button>
@@ -1217,10 +1431,10 @@ export default function Studio() {
           </div>
           <div className="side-foot">
             <button className="btn primary block" onClick={() => build()} disabled={building}>
-              <Icon name="sparkles" /> {building ? "جاري البناء…" : "ابني البوث بالذكاء الاصطناعي"}
+              <Icon name="sparkles" /> {building ? t("جاري البناء…", "Building…") : t("ابني البوث بالذكاء الاصطناعي", "Build the booth with AI")}
             </button>
             <button className="btn ghost block side-variants" onClick={buildVariants} disabled={variantsBusy || building}>
-              <Icon name="compare" /> {variantsBusy ? "جاري تصميم البدائل…" : "أو صمّم 3 بدائل للمقارنة"}
+              <Icon name="compare" /> {variantsBusy ? t("جاري تصميم البدائل…", "Designing variants…") : t("أو صمّم 3 بدائل للمقارنة", "Or design 3 variants to compare")}
             </button>
           </div>
         </aside>
@@ -1229,7 +1443,27 @@ export default function Studio() {
       <Tour onStep={onTourStep} />
       {arOpen && <ArDialog open={arOpen} onClose={() => setArOpen(false)} getBooth={() => viewer.current?.getBooth() ?? null} onShareLink={share} />}
       <SettingsDialog open={settingsOpen} value={settings} serverKeys={serverKeys} onClose={() => setSettingsOpen(false)} onSave={saveSettings} />
-      {toast && <div className="toast">{toast}</div>}
+      {renderOpen && (
+        <div className="modal-backdrop lightbox" onClick={() => setRenderOpen(null)}>
+          <figure className="lightbox-fig" onClick={(e) => e.stopPropagation()}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={renderOpen.url} alt={t("صورة واقعية للبوث", "Realistic booth render")} />
+            <figcaption>
+              <button className="btn sm" onClick={() => saveRender(renderOpen)}>
+                <Icon name="download" size={14} /> {t("تنزيل", "Download")}
+              </button>
+              <button className="btn sm ghost" onClick={() => setRenderOpen(null)}>
+                <Icon name="x" size={14} /> {t("إغلاق", "Close")}
+              </button>
+            </figcaption>
+          </figure>
+        </div>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

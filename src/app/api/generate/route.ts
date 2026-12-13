@@ -4,6 +4,7 @@ import { ProviderRequestSchema } from "@/lib/ai/requestSchema";
 import type { ProviderOptions } from "@/lib/ai/types";
 import { BoothInputSchema } from "@/lib/schema";
 import { z } from "zod";
+import { isLang, tr, type Lang } from "@/lib/i18n";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -13,6 +14,12 @@ const RequestSchema = z.object({
   provider: ProviderRequestSchema,
 });
 
+/** لغة الرسائل: من الطلب (lang) أو هيدر x-lang، والافتراضي عربي */
+function langOf(req: Request, body: unknown): Lang {
+  const v = (body as { lang?: unknown } | null)?.lang;
+  return isLang(v) ? v : req.headers.get("x-lang") === "en" ? "en" : "ar";
+}
+
 /** يرجع NDJSON: سطور status أثناء التوليد ثم سطر result أو error */
 export async function POST(req: Request) {
   const blocked = guard(req, { name: "generate", perMinute: 12, maxBytes: 300000 });
@@ -21,13 +28,15 @@ export async function POST(req: Request) {
   try {
     body = await readJson(req, 300000);
   } catch {
-    return Response.json({ error: "طلب غير صالح" }, { status: 400 });
+    return Response.json({ error: tr(req.headers.get("x-lang") === "en" ? "en" : "ar", "طلب غير صالح", "Invalid request") }, { status: 400 });
   }
+  const lang = langOf(req, body);
   const parsed = RequestSchema.safeParse(body);
   if (!parsed.success) {
-    return Response.json({ error: "بيانات غير صالحة", issues: parsed.error.issues.slice(0, 10) }, { status: 400 });
+    return Response.json({ error: tr(lang, "بيانات غير صالحة", "Invalid data"), issues: parsed.error.issues.slice(0, 10) }, { status: 400 });
   }
-  const { input } = parsed.data;
+  // لغة النصوص الناتجة: من input.lang، ولو الطلب فيه lang صريح بيغلبه
+  const input = isLang((body as { lang?: unknown } | null)?.lang) ? { ...parsed.data.input, lang } : parsed.data.input;
   const opts: ProviderOptions = parsed.data.provider;
 
   const encoder = new TextEncoder();

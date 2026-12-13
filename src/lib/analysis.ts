@@ -1,6 +1,7 @@
 import { openSidesFor } from "./generator";
 import type { BoothElement, BoothInput, BoothSpec } from "./schema";
 import { wallTextAnchor } from "./textAnchor";
+import { localeOf, tr, type Lang } from "./i18n";
 
 /* ------------------------------------------------------------------ */
 /*  تحليل التصميم: فحوصات عملية + خريطة رؤية اسم الشركة من الممر       */
@@ -125,13 +126,16 @@ function visibleCount(eye: V3, targets: Target[], blockers: BoothElement[]) {
   return n;
 }
 
-export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
+export function analyzeDesign(spec: BoothSpec, input: BoothInput, lang: Lang = "ar"): Analysis {
+  const t = (ar: string, en: string) => tr(lang, ar, en);
+  const sep = t("، ", ", ");
+  const m = t("م", "m");
   const { width: W, depth: D, maxHeight: H } = spec.footprint;
   const area = W * D;
   const checks: DesignCheck[] = [];
   const els = spec.elements.filter((e) => e.type !== "platform");
   const floorEls = els.filter((e) => FLOOR_TYPES.has(e.type) && e.y < 0.3);
-  const L = (e: BoothElement) => `«${e.label}»`;
+  const L = (e: BoothElement) => (lang === "en" ? `"${e.label}"` : `«${e.label}»`);
 
   // 1) الحدود والارتفاع
   const outside = els.filter((e) => {
@@ -140,8 +144,8 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
   });
   checks.push(
     outside.length
-      ? { id: "bounds", level: "error", title: "عناصر خارج حدود البوث أو أعلى من المسموح", detail: outside.map(L).join("، "), elementIds: outside.map((e) => e.id) }
-      : { id: "bounds", level: "ok", title: "كل العناصر جوه الحدود وتحت أقصى ارتفاع", detail: `${W}×${D} م · حتى ${H} م` },
+      ? { id: "bounds", level: "error", title: t("عناصر خارج حدود البوث أو أعلى من المسموح", "Elements outside the booth or above the height limit"), detail: outside.map(L).join(sep), elementIds: outside.map((e) => e.id) }
+      : { id: "bounds", level: "ok", title: t("كل العناصر جوه الحدود وتحت أقصى ارتفاع", "All elements are within bounds and under the max height"), detail: `${W}×${D} ${m} · ${t("حتى", "up to")} ${H} ${m}` },
   );
 
   // 2) تداخل العناصر
@@ -161,8 +165,8 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
     }
   checks.push(
     overlaps.length
-      ? { id: "overlap", level: "error", title: `تداخل بين ${overlaps.length} زوج من العناصر`, detail: overlaps.slice(0, 4).map(([a, b]) => `${L(a)} مع ${L(b)}`).join("، "), elementIds: overlaps.flat().map((e) => e.id) }
-      : { id: "overlap", level: "ok", title: "مفيش عناصر متداخلة", detail: "كل العناصر الأرضية منفصلة" },
+      ? { id: "overlap", level: "error", title: t(`تداخل بين ${overlaps.length} زوج من العناصر`, `${overlaps.length} overlapping element pair${overlaps.length > 1 ? "s" : ""}`), detail: overlaps.slice(0, 4).map(([a, b]) => `${L(a)} ${t("مع", "with")} ${L(b)}`).join(sep), elementIds: overlaps.flat().map((e) => e.id) }
+      : { id: "overlap", level: "ok", title: t("مفيش عناصر متداخلة", "No overlapping elements"), detail: t("كل العناصر الأرضية منفصلة", "All floor elements are separated") },
   );
 
   // 3) الممرات الداخلية (أقل من 0.8 م بين عنصرين)
@@ -179,8 +183,8 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
     }
   checks.push(
     narrow.length
-      ? { id: "aisles", level: "warn", title: "ممرات داخلية ضيقة (أقل من 80 سم)", detail: narrow.slice(0, 3).map(([a, b, g]) => `${L(a)} و${L(b)}: ${Math.round(g * 100)} سم`).join("، "), elementIds: narrow.flatMap(([a, b]) => [a.id, b.id]) }
-      : { id: "aisles", level: "ok", title: "الممرات الداخلية مريحة", detail: "المسافات بين العناصر 80 سم أو أكتر" },
+      ? { id: "aisles", level: "warn", title: t("ممرات داخلية ضيقة (أقل من 80 سم)", "Narrow internal aisles (under 80 cm)"), detail: narrow.slice(0, 3).map(([a, b, g]) => `${L(a)} ${t("و", "&")} ${L(b)}: ${Math.round(g * 100)} ${t("سم", "cm")}`).join(sep), elementIds: narrow.flatMap(([a, b]) => [a.id, b.id]) }
+      : { id: "aisles", level: "ok", title: t("الممرات الداخلية مريحة", "Comfortable internal aisles"), detail: t("المسافات بين العناصر 80 سم أو أكتر", "Gaps between elements are 80 cm or more") },
   );
 
   // 4) المساحة الحرة والسعة
@@ -191,15 +195,15 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
   checks.push({
     id: "space",
     level: freePct < 0.35 ? "warn" : "ok",
-    title: `مساحة حركة حرة ${Math.round(freePct * 100)}%`,
-    detail: freePct < 0.35 ? "البوث مزدحم: شيل عنصر أو صغّر الأثاث عشان الزوار يتحركوا براحة" : "توازن كويس بين العناصر ومساحة الحركة",
+    title: t(`مساحة حركة حرة ${Math.round(freePct * 100)}%`, `${Math.round(freePct * 100)}% free circulation space`),
+    detail: freePct < 0.35 ? t("البوث مزدحم: شيل عنصر أو صغّر الأثاث عشان الزوار يتحركوا براحة", "The booth is crowded: remove an element or use smaller furniture so visitors can move freely") : t("توازن كويس بين العناصر ومساحة الحركة", "Good balance between elements and circulation space"),
   });
   if (input.visitorsCapacity)
     checks.push({
       id: "capacity",
       level: cap < input.visitorsCapacity * 0.8 ? "warn" : "ok",
-      title: `السعة المريحة حوالي ${cap} زائر`,
-      detail: cap < input.visitorsCapacity * 0.8 ? `أقل من المطلوب (${input.visitorsCapacity}). المعدل المريح 1.5 م² للفرد` : `تكفي العدد المطلوب (${input.visitorsCapacity})`,
+      title: t(`السعة المريحة حوالي ${cap} زائر`, `Comfortable capacity: about ${cap} visitors`),
+      detail: cap < input.visitorsCapacity * 0.8 ? t(`أقل من المطلوب (${input.visitorsCapacity}). المعدل المريح 1.5 م² للفرد`, `Below the target (${input.visitorsCapacity}). Comfortable density is 1.5 m² per person`) : t(`تكفي العدد المطلوب (${input.visitorsCapacity})`, `Enough for the target (${input.visitorsCapacity})`),
     });
 
   // 5) الشاشات: محجوبة؟ وارتفاعها مناسب؟
@@ -229,10 +233,10 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
   if (screens.length) {
     checks.push(
       hidden.length
-        ? { id: "screens", level: "warn", title: `${hidden.length} شاشة مش باينة من الممر`, detail: `${hidden.map(L).join("، ")} محجوبة بعناصر قدامها أو بتبص لجوه`, elementIds: hidden.map((e) => e.id) }
-        : { id: "screens", level: "ok", title: "كل الشاشات باينة من الممر", detail: `${screens.length} شاشة` },
+        ? { id: "screens", level: "warn", title: t(`${hidden.length} شاشة مش باينة من الممر`, `${hidden.length} screen${hidden.length > 1 ? "s" : ""} not visible from the aisle`), detail: t(`${hidden.map(L).join(sep)} محجوبة بعناصر قدامها أو بتبص لجوه`, `${hidden.map(L).join(sep)} blocked by elements in front or facing inward`), elementIds: hidden.map((e) => e.id) }
+        : { id: "screens", level: "ok", title: t("كل الشاشات باينة من الممر", "All screens are visible from the aisle"), detail: t(`${screens.length} شاشة`, `${screens.length} screen${screens.length > 1 ? "s" : ""}`) },
     );
-    if (badHeight.length) checks.push({ id: "screen-h", level: "warn", title: "ارتفاع بعض الشاشات مش مريح للمشاهدة", detail: `${badHeight.map(L).join("، ")}: يفضّل منتصف الشاشة بين 1.2 و 2.4 م`, elementIds: badHeight.map((e) => e.id) });
+    if (badHeight.length) checks.push({ id: "screen-h", level: "warn", title: t("ارتفاع بعض الشاشات مش مريح للمشاهدة", "Some screens are at an uncomfortable viewing height"), detail: t(`${badHeight.map(L).join(sep)}: يفضّل منتصف الشاشة بين 1.2 و 2.4 م`, `${badHeight.map(L).join(sep)}: keep the screen center between 1.2 and 2.4 m`), elementIds: badHeight.map((e) => e.id) });
   }
 
   // 6) رؤية اسم الشركة من الممرات (خريطة حرارية)
@@ -254,16 +258,16 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
   const visibility = heat.length ? seenPts / heat.length : 0;
   checks.push(
     !targets.length
-      ? { id: "brand", level: "error", title: "مفيش اسم شركة أو جرافيك ظاهر", detail: "ضيف نص الشركة على حائط أو هيدر أو يافطة معلقة" }
+      ? { id: "brand", level: "error", title: t("مفيش اسم شركة أو جرافيك ظاهر", "No visible company name or graphics"), detail: t("ضيف نص الشركة على حائط أو هيدر أو يافطة معلقة", "Add the company name to a wall, header or hanging sign") }
       : {
           id: "brand",
           level: visibility < 0.5 ? "warn" : "ok",
-          title: `اسم الشركة باين من ${Math.round(visibility * 100)}% من الممر`,
-          detail: visibility < 0.5 ? "زوّد عنصر عالي باسم الشركة (هيدر أو يافطة معلقة أو توتم) عشان يبان من بعيد" : "رؤية قوية للهوية من الممر",
+          title: t(`اسم الشركة باين من ${Math.round(visibility * 100)}% من الممر`, `Company name visible from ${Math.round(visibility * 100)}% of the aisle`),
+          detail: visibility < 0.5 ? t("زوّد عنصر عالي باسم الشركة (هيدر أو يافطة معلقة أو توتم) عشان يبان من بعيد", "Add a tall branded element (header, hanging sign or totem) so it can be seen from afar") : t("رؤية قوية للهوية من الممر", "Strong brand visibility from the aisle"),
         },
   );
   const tallBrand = targets.some((t) => t.e.y + t.e.height >= 2.5);
-  if (targets.length && !tallBrand) checks.push({ id: "brand-high", level: "warn", title: "الهوية مش فوق مستوى الزحمة", detail: "يفضّل عنصر باسم الشركة أعلى من 2.5 م عشان يبان فوق رؤوس الزوار" });
+  if (targets.length && !tallBrand) checks.push({ id: "brand-high", level: "warn", title: t("الهوية مش فوق مستوى الزحمة", "Branding is not above crowd level"), detail: t("يفضّل عنصر باسم الشركة أعلى من 2.5 م عشان يبان فوق رؤوس الزوار", "Place a branded element above 2.5 m so it shows over visitors' heads") });
 
   // 7) الإضاءة
   const spots = els.filter((e) => e.type === "spotlight").length;
@@ -271,24 +275,24 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
   checks.push({
     id: "light",
     level: spots < needSpots * 0.5 ? "warn" : "ok",
-    title: `${spots} سبوت لايت`,
-    detail: spots < needSpots * 0.5 ? `المقترح حوالي ${needSpots} (سبوت لكل 6 م²) عشان البوث يبان أوضح في القاعة` : "إضاءة كافية لمساحة البوث",
+    title: t(`${spots} سبوت لايت`, `${spots} spotlight${spots === 1 ? "" : "s"}`),
+    detail: spots < needSpots * 0.5 ? t(`المقترح حوالي ${needSpots} (سبوت لكل 6 م²) عشان البوث يبان أوضح في القاعة`, `About ${needSpots} recommended (one per 6 m²) so the booth stands out in the hall`) : t("إضاءة كافية لمساحة البوث", "Lighting is sufficient for the booth size"),
   });
 
   // 8) الأرضية المرفوعة والوصول
   const plat = spec.elements.find((e) => e.type === "platform");
-  if (plat && plat.height > 0.05) checks.push({ id: "ramp", level: "warn", title: `أرضية مرفوعة ${Math.round(plat.height * 100)} سم`, detail: "لازم رامب لكراسي العجل وحافة واضحة بلون مختلف لتجنب التعثر" });
+  if (plat && plat.height > 0.05) checks.push({ id: "ramp", level: "warn", title: t(`أرضية مرفوعة ${Math.round(plat.height * 100)} سم`, `${Math.round(plat.height * 100)} cm raised floor`), detail: t("لازم رامب لكراسي العجل وحافة واضحة بلون مختلف لتجنب التعثر", "Add a wheelchair ramp and a contrasting edge to prevent tripping") });
 
   // 9) الاستقبال
   const counter = els.find((e) => e.type === "counter");
-  if (counter && counter.z < -D * 0.15) checks.push({ id: "counter", level: "warn", title: "كاونتر الاستقبال بعيد عن الممر", detail: "قرّبه من الواجهة عشان يستقبل الزوار أول ما يدخلوا", elementIds: [counter.id] });
+  if (counter && counter.z < -D * 0.15) checks.push({ id: "counter", level: "warn", title: t("كاونتر الاستقبال بعيد عن الممر", "Reception counter is far from the aisle"), detail: t("قرّبه من الواجهة عشان يستقبل الزوار أول ما يدخلوا", "Move it toward the front to greet visitors as they enter"), elementIds: [counter.id] });
 
   // 10) الميزانية
   if (input.budget)
     checks.push(
       spec.cost.total > input.budget
-        ? { id: "budget", level: "warn", title: `أعلى من الميزانية بـ ${Math.round(((spec.cost.total - input.budget) / input.budget) * 100)}%`, detail: "جرّب البديل الاقتصادي أو شيل عناصر غير أساسية" }
-        : { id: "budget", level: "ok", title: "داخل الميزانية", detail: `متبقي ${Math.round(input.budget - spec.cost.total).toLocaleString("ar-EG")} ${spec.cost.currency}` },
+        ? { id: "budget", level: "warn", title: t(`أعلى من الميزانية بـ ${Math.round(((spec.cost.total - input.budget) / input.budget) * 100)}%`, `${Math.round(((spec.cost.total - input.budget) / input.budget) * 100)}% over budget`), detail: t("جرّب البديل الاقتصادي أو شيل عناصر غير أساسية", "Try the economy option or remove non-essential elements") }
+        : { id: "budget", level: "ok", title: t("داخل الميزانية", "Within budget"), detail: `${t("متبقي", "Remaining")} ${Math.round(input.budget - spec.cost.total).toLocaleString(localeOf(lang))} ${spec.cost.currency}` },
     );
 
   const penalty = checks.reduce((s, c) => s + (c.level === "error" ? 18 : c.level === "warn" ? 7 : 0), 0);
@@ -297,7 +301,7 @@ export function analyzeDesign(spec: BoothSpec, input: BoothInput): Analysis {
 }
 
 /** خريطة حرارية SVG: المخطط + نقاط الممر حسب عدد عناصر الهوية الظاهرة */
-export function heatmapSvg(spec: BoothSpec, a: Analysis): string {
+export function heatmapSvg(spec: BoothSpec, a: Analysis, lang: Lang = "ar"): string {
   const { width: W, depth: D } = spec.footprint;
   const band = 4;
   const s = 40;
@@ -319,7 +323,7 @@ export function heatmapSvg(spec: BoothSpec, a: Analysis): string {
     const b = footprintAabb(e);
     g += `<rect x="${X(b.x0)}" y="${Y(b.z0)}" width="${(b.x1 - b.x0) * s}" height="${(b.z1 - b.z0) * s}" fill="#bdbdbd" stroke="#555" stroke-width="0.8"/>`;
   }
-  g += `<text x="${X(0)}" y="${VH - 12}" font-size="13" text-anchor="middle" fill="#555">⬇ الممر الرئيسي</text>`;
+  g += `<text x="${X(0)}" y="${VH - 12}" font-size="13" text-anchor="middle" fill="#555">⬇ ${tr(lang, "الممر الرئيسي", "Main aisle")}</text>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VW} ${VH}" width="100%" font-family="IBM Plex Sans Arabic, Tahoma, sans-serif">${g}</svg>`;
 }
 
@@ -327,7 +331,8 @@ export function heatmapSvg(spec: BoothSpec, a: Analysis): string {
  * يفصل العناصر الأرضية المتداخلة: بيزق العنصر الأصغر (أو اللي مش حائط) بأقل مسافة
  * على محور X أو Z، جوه حدود البوث. بيرجّع التصميم المعدّل وأسماء العناصر اللي اتحركت.
  */
-export function autoFixOverlaps(spec: BoothSpec): { spec: BoothSpec; moved: string[] } {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function autoFixOverlaps(spec: BoothSpec, lang: Lang = "ar"): { spec: BoothSpec; moved: string[] } {
   const { width: W, depth: D } = spec.footprint;
   const els = spec.elements.map((e) => ({ ...e }));
   const moved = new Set<string>();

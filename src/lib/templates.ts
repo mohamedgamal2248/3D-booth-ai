@@ -1,4 +1,5 @@
 import type { BoothInput } from "./schema";
+import type { Lang } from "./i18n";
 
 /** قوالب بداية سريعة حسب المجال: بتملا البيانات بقيم مناسبة والمستخدم يعدّل */
 export interface Template {
@@ -46,3 +47,25 @@ export const TEMPLATES: Template[] = [
     patch: { industry: "ستارت أب", style: "modern", tier: "economy", boothType: "inline", width: 3, depth: 3, height: 2.5, colors: { primary: "#111111", secondary: "#f5f5f5", accent: "#8a8a8a" }, features: ["reception_counter", "screens", "brochure_stand"], screensCount: 1, visitorsCapacity: 6 },
   },
 ];
+
+/** النصوص الإنجليزية لكل قالب (الأرقام والألوان زي ما هي) */
+const TEMPLATE_EN: Record<string, { label: string; desc: string; industry: string; notes?: string }> = {
+  realestate: { label: "Luxury real estate", desc: "Project model, meetings, hanging sign", industry: "Real estate development", notes: "Space in the centre for the project model" },
+  tech: { label: "Tech / SaaS", desc: "Demo screens, counter, lightbox", industry: "Technology", notes: "Product demo points on the screens" },
+  food: { label: "Food & beverage", desc: "Product shelves, tasting counter", industry: "Food & beverage", notes: "Tasting counter and shelves to display products" },
+  health: { label: "Healthcare & pharma", desc: "Private meetings, screens, clean identity", industry: "Healthcare" },
+  auto: { label: "Automotive", desc: "Open display area, raised floor", industry: "Automotive", notes: "Empty space in the centre to display a 4.8×1.9 m car" },
+  startup: { label: "Budget startup", desc: "3×3 inline at the lowest cost", industry: "Startup" },
+};
+
+/** القوالب باللغة المطلوبة (نفس شكل TEMPLATES) */
+export function templates(lang: Lang = "ar"): Template[] {
+  if (lang !== "en") return TEMPLATES;
+  return TEMPLATES.map((t) => {
+    const en = TEMPLATE_EN[t.id];
+    if (!en) return t;
+    const patch: Partial<BoothInput> = { ...t.patch, industry: en.industry };
+    if (t.patch.notes !== undefined) patch.notes = en.notes ?? "";
+    return { ...t, label: en.label, desc: en.desc, patch };
+  });
+}

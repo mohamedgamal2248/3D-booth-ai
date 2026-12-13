@@ -1,4 +1,5 @@
 import type { BoothInput, Tier } from "./schema";
+import type { Lang } from "./i18n";
 
 type Feature = BoothInput["features"][number];
 
@@ -13,6 +14,15 @@ export const TIER_INFO: Record<Tier, TierInfo> = {
   balanced: { id: "balanced", label: "متوازن", desc: "تأثير قوي بتكلفة معقولة" },
   premium: { id: "premium", label: "فاخر", desc: "تشطيبات فاخرة وإضاءة وعناصر معلقة" },
 };
+
+export const TIER_INFO_EN: Record<Tier, TierInfo> = {
+  economy: { id: "economy", label: "Economy", desc: "Lowest cost: MDF, carpet and rented furniture" },
+  balanced: { id: "balanced", label: "Balanced", desc: "Strong impact at a sensible cost" },
+  premium: { id: "premium", label: "Premium", desc: "Premium finishes, lighting and hanging elements" },
+};
+
+/** معلومات المستويات باللغة المطلوبة (نفس شكل TIER_INFO) */
+export const tierInfo = (lang: Lang = "ar") => (lang === "en" ? TIER_INFO_EN : TIER_INFO);
 
 // عناصر بتزوّد التكلفة من غير ما تكون أساسية
 const ECONOMY_DROP: Feature[] = ["raised_floor", "totem", "lightbox", "hanging_sign", "spotlights"];
