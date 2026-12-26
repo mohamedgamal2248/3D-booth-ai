@@ -859,6 +859,9 @@ export default function Studio() {
           <button className="btn ghost ar-btn" onClick={() => setArOpen(true)} title={t("شوف البوث في مكانك بالواقع المعزز", "See the booth in your space with AR")}>
             <Icon name="ar" /> <span className="hide-sm">AR</span>
           </button>
+          <a className="btn ghost" href="/game" title={t("العب سباق الشارات داخل صالة المعرض", "Play Badge Rush inside the exhibition hall")}>
+            {t("اللعبة", "Game")}
+          </a>
           <button className="btn ghost hide-sm" onClick={() => openProposal(lang)} title={t("ملف عرض للعميل جاهز للطباعة PDF", "Client proposal, ready to print as PDF")}>
             <Icon name="presentation" /> {t("ملف العرض", "Proposal")}
           </button>

@@ -38,7 +38,10 @@ export function LangProvider({ children }: { children: React.ReactNode }) {
     html.lang = lang;
     html.dir = dirOf(lang);
     html.classList.remove("lang-pending");
-    document.title = tr(lang, "Booth AI — استوديو تصميم بوثات المعارض", "Booth AI — Exhibition Booth Design Studio");
+    const game = location.pathname.startsWith("/game");
+    document.title = game
+      ? tr(lang, "سباق الشارات — لعبة المعرض", "Badge Rush — Exhibition Game")
+      : tr(lang, "Booth AI — استوديو تصميم بوثات المعارض", "Booth AI — Exhibition Booth Design Studio");
   }, [lang, ready]);
 
   const setLang = useCallback((l: Lang) => {

@@ -625,3 +625,34 @@ html[lang="en"] .tabs button, html[lang="en"] .seg button { letter-spacing: -0.0
 .sketch-cta span { display: flex; flex-direction: column; }
 .sketch-cta b { font-size: 13.5px; font-weight: 600; }
 .sketch-cta small { font-size: 12px; color: var(--muted); }
+
+/* ---------- لعبة سباق الشارات ---------- */
+.game-root { position: relative; height: 100dvh; overflow: hidden; background: #0c0e14; color: #f4f1ea; user-select: none; }
+.game-root.hit::after { content: ""; position: absolute; inset: 0; background: rgba(180, 35, 24, 0.28); pointer-events: none; }
+.game-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.game-top { position: absolute; top: 0; inset-inline: 0; display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: linear-gradient(to bottom, rgba(8, 10, 16, 0.82), transparent); z-index: 6; }
+.game-back { color: #f4f1ea; text-decoration: none; border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 7px 12px; font-size: 13px; }
+.game-back:hover { border-color: #fff; }
+.game-brand { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.game-brand b { font-size: 15px; }
+.game-brand span { font-size: 12px; color: #b7bcc8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.game-top .lang-btn { margin-inline-start: auto; color: #f4f1ea; border-color: rgba(255,255,255,0.22); background: rgba(10, 12, 18, 0.7); }
+.game-hud { position: absolute; top: 72px; inset-inline: 16px; display: flex; gap: 10px; z-index: 3; pointer-events: none; }
+.game-hud > div { min-width: 88px; padding: 8px 12px; border-radius: 12px; background: rgba(10, 12, 18, 0.72); border: 1px solid rgba(255,255,255,0.1); }
+.game-hud small { display: block; color: #b7bcc8; font-size: 11px; }
+.game-hud b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.game-hud .warn b { color: #ff8a7a; }
+.game-hint { position: absolute; bottom: 18px; inset-inline: 0; margin: 0; text-align: center; color: #c5cad6; font-size: 13px; z-index: 3; pointer-events: none; }
+.game-stick { position: absolute; bottom: 28px; inset-inline-start: 22px; width: 118px; height: 118px; border-radius: 50%; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); z-index: 4; touch-action: none; }
+.game-stick i { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(245, 197, 66, 0.92); box-shadow: 0 8px 20px rgba(0,0,0,0.35); }
+.game-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6, 8, 12, 0.42); z-index: 5; padding: 72px 20px 20px; }
+.game-card { width: min(440px, 100%); padding: 28px 24px; border-radius: 20px; background: #12151d; border: 1px solid rgba(255,255,255,0.1); box-shadow: 0 24px 64px rgba(0,0,0,0.4); text-align: center; }
+.game-kicker { margin: 0 0 8px; color: #f5c542; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+.game-card h1 { margin: 0 0 10px; font-size: 28px; line-height: 1.25; }
+.game-card p { margin: 0 0 18px; color: #c5cad6; }
+.game-card .btn.primary { min-width: 160px; }
+@media (max-width: 640px) {
+  .game-brand span { display: none; }
+  .game-hud { top: 64px; }
+  .game-hint { bottom: 156px; }
+}
